@@ -102,7 +102,7 @@ static void switchAgent() {
   selectedAgent = (selectedAgent + 1) % AGENT_COUNT;
   voiceRecording = false;
   voiceEditing = false;
-  sendCommandRightBracket();
+  sendSwitchPane();
   Serial.printf("[AGENT] selected Agent %d\n", selectedAgent + 1);
   refreshUi();
 }
@@ -110,7 +110,7 @@ static void switchAgent() {
 static void startVoiceInput() {
   voiceRecording = true;
   voiceEditing = false;
-  sendDoubleControl();
+  sendVoiceTrigger();
   Serial.printf("[VOICE] Agent %d recording\n", selectedAgent + 1);
   refreshUi();
 }
