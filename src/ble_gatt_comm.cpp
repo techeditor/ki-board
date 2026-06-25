@@ -10,6 +10,7 @@
  */
 
 #include "ble_gatt_comm.h"
+#include "pairing.h"
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <esp_mac.h>
@@ -230,6 +231,7 @@ void bleGattCommLoop() {
       if (s_activeChannel == CHANNEL_BLE) {
         s_activeChannel = CHANNEL_USB;
       }
+      pairingOnDisconnect(PAIR_TRANSPORT_BLE);
       Serial.println("[BLE_GATT] Client disconnected (polled)");
     }
   }

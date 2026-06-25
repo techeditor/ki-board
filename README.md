@@ -12,10 +12,12 @@
 - **圆形状态 LCD**：0.71 寸圆形屏播放当前选中 Agent 的 Kiro 表情动画
 - **矩形信息 LCD**：1.47 寸矩形屏以 2x2 布局显示最多 4 个 Agent 的名称和状态
 - **USB HID 键盘**：USB 线即插即用，无需 PC 端驱动软件
-- **Ghostty split 切换**：左键发送 `Command + ]`，切换到下一个 Agent split
-- **macOS 语音输入工作流**：中键双击 `Control` 唤起语音输入，再次按下发送 `Enter`
-- **取消 / 编辑 / 打断**：右键根据当前状态发送 `ESC`、单次 `Backspace` 或连续 `Backspace`
-- **Kiro hook 状态同步**：Kiro CLI hook 通过 USB CDC 串口把 Agent 状态写入板子
+- **macOS + Windows 双平台**：运行时切换，NVS 持久化，快捷键自动适配
+- **Companion 桌面应用**：Tauri 2.0 跨平台 App，自动发现板子、转发 Hook 事件、系统托盘常驻
+- **Ghostty split 切换**：右键切换 Agent split（macOS: Cmd+]，Windows: Alt+→）
+- **语音输入工作流**：支持系统语音（macOS/Windows）和第三方 ASR
+- **取消 / 编辑 / 打断**：左键处理 ESC/打断，右键在语音编辑态处理 Backspace
+- **Kiro hook 状态同步**：Kiro CLI hook 通过 Companion 或直连 CDC 串口同步 Agent 状态
 - **焊接交换版支持**：可通过 `KIRO_HW_SWAP_KEY1_KEY3=1` 适配物理 Key1 / Key3 对调的板子
 
 ---
@@ -80,8 +82,10 @@ Kiro CLI hook 事件通过 `scripts/kiro_board_hook.py` 转成 JSONL，经 ESP32
 - **平台**：pioarduino fork
 - **USB HID**：Arduino ESP32 内置 `USB.h` + `USBHIDKeyboard.h`
 - **屏幕驱动**：[Arduino_GFX](https://github.com/moononournation/Arduino_GFX)
-- **状态协议**：Kiro CLI hook -> Python JSONL bridge -> USB CDC Serial -> ESP32
-- **BLE HID（备用）**：[HijelHID_BLEKeyboard](https://github.com/HijelHub/HijelHID_BLEKeyboard) (基于 NimBLE)
+- **Companion App**：[Tauri 2.0](https://tauri.app/) (Rust + React + TypeScript)
+- **状态协议**：Kiro CLI hook → Companion HTTP → USB CDC JSONL → ESP32
+- **BLE 通信**：NimBLE GATT 双向 JSONL（备用通道）
+- **BLE HID（备用）**：[HijelHID_BLEKeyboard](https://github.com/HijelHub/HijelHID_BLEKeyboard)
 - **Web 配置（备用模块）**：`webconfig.*` + `webpage.h`，当前主固件未启动
 
 ---
@@ -93,31 +97,32 @@ vibe-coding-keyboard/
 ├── platformio.ini          # PlatformIO 工程配置
 ├── include/                # 全局头文件，引脚和常量
 │   ├── pins.h
-│   ├── config.h
-│   └── User_Setup.h
-├── src/                    # 源代码
-│   ├── main.cpp            # 当前主固件：USB HID + 5屏 UI + 串口 Agent 状态同步
-│   ├── hid_actions.*       # USB HID 快捷键输出封装
-│   ├── agent_registry.*    # Agent 槽位、状态名、Kiro hook JSONL 串口解析
+│   └── config.h
+├── src/                    # ESP32-S3 固件源代码
+│   ├── main.cpp            # 主固件：USB HID + 5屏 UI + Agent 状态同步
+│   ├── hid_actions.*       # USB HID 快捷键 (macOS/Windows 双平台)
+│   ├── agent_registry.*    # Agent 槽位管理 + JSONL 命令分发
+│   ├── ble_gatt_comm.*     # BLE GATT 双向通信 + companion 心跳
+│   ├── pairing.*           # 应用层配对 (6位码 + NVS token)
+│   ├── ota_manager.*       # OTA 固件更新
+│   ├── wifi_config.*       # WiFi STA/AP 配置
 │   ├── display_hardware.*  # 5 屏对象、SPI/CS、逻辑键到物理键映射
 │   ├── ui_render.*         # ScreenKey、圆屏、矩形屏绘制
-│   ├── kiro_expr_*.cpp     # 圆屏 Kiro 表情帧
-│   ├── kiro_expressions.h  # 表情帧索引
-│   ├── keymap.*            # 备用 Web 配置映射模块
-│   ├── keyregistry.*       # 备用键名到键码映射表
-│   ├── buttons.*           # 旧版按键扫描模块，当前 main.cpp 使用内置扫描逻辑
-│   ├── ble_hid.*           # BLE HID 键盘封装，备用方案
-│   ├── display.*           # 旧版显示管理模块，当前 main.cpp 直接管理 5 屏
-│   ├── webconfig.*         # WiFi AP + Web 服务器 + REST API，备用模块
-│   └── webpage.h           # 前端配置页面，备用模块
+│   ├── kiro_expr_*.cpp     # 圆屏 Kiro 表情帧数据
+│   ├── ble_hid.*           # BLE HID 键盘封装 (备用)
+│   └── webconfig.*         # Web 配置服务器 (备用)
+├── companion/              # PC 端桌面应用 (Tauri 2.0)
+│   ├── src/                # React 前端 (设备状态/OS切换/日志)
+│   ├── src-tauri/src/      # Rust 后端 (串口/Hook HTTP/托盘)
+│   └── package.json
 ├── scripts/
-│   ├── kiro_board_hook.py  # Kiro hook 到板子串口的 JSONL bridge
-│   └── kiro_agent_start.sh # Kiro custom agent 启动辅助脚本
+│   ├── kiro_board_hook.py  # Kiro hook → 板子串口 JSONL bridge
+│   └── generate_expressions.py  # 表情帧生成工具
 ├── lib/                    # 手动提交的库
 │   └── HijelHID_BLEKeyboard/
 ├── partitions/             # 16MB Flash 分区表
-├── test/                   # 硬件局部验证程序
-└── docs/                   # 设计和调试文档
+├── docs/                   # 设计文档、使用指南
+└── test/                   # 硬件局部验证程序
 ```
 
 ---
@@ -226,6 +231,7 @@ kiro-cli --agent runner chat --trust-all-tools
 
 | 文档 | 内容 |
 |------|------|
+| [使用指南](docs/usage-guide.md) | 编译烧录、Companion 运行、OS 切换、按键操作、故障排查 |
 | [产品需求文档](docs/kiro-keyboard-prd.md) | 5 屏交互、Agent 模型、语音输入流程 |
 | [技术设计](docs/kiro-keyboard-tech-design.md) | 当前固件实现边界、状态机、HID 映射 |
 | [Agent 状态同步方案](docs/kiro-agent-status-sync.md) | Kiro hook 到 USB Serial 的同步协议 |

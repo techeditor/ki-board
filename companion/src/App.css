@@ -1,0 +1,258 @@
+:root {
+  --bg: #1a1a2e;
+  --card-bg: #16213e;
+  --border: #0f3460;
+  --accent: #00d4aa;
+  --accent-dim: #007a63;
+  --text: #e0e0e0;
+  --text-dim: #888;
+  --red: #ff4757;
+  --green: #00d4aa;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.app {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Header */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.header h1 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transition: background 0.3s;
+}
+
+.status-dot.online {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+.status-dot.offline {
+  background: var(--red);
+}
+
+/* Card */
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.card-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.card-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Badge */
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.badge-green {
+  background: rgba(0, 212, 170, 0.15);
+  color: var(--green);
+  border: 1px solid var(--green);
+}
+
+.badge-red {
+  background: rgba(255, 71, 87, 0.15);
+  color: var(--red);
+  border: 1px solid var(--red);
+}
+
+.port-name {
+  font-family: "Cascadia Code", monospace;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* Buttons */
+.btn-group {
+  gap: 6px;
+}
+
+.btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.15s;
+}
+
+.btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-active {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.btn-active:hover {
+  background: var(--accent-dim);
+  color: white;
+}
+
+.btn-small {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.btn-small:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Log */
+.log-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.log-body {
+  flex: 1;
+  overflow-y: auto;
+  font-family: "Cascadia Code", "Fira Code", monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.log-empty {
+  color: var(--text-dim);
+  text-align: center;
+  padding: 20px;
+}
+
+.log-entry {
+  display: flex;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.log-time {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.log-dir {
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+}
+
+.log-in .log-dir { color: var(--green); }
+.log-out .log-dir { color: #ffa502; }
+.log-sys .log-dir { color: var(--text-dim); }
+
+.log-text {
+  word-break: break-all;
+  color: var(--text);
+}
+
+.log-sys .log-text {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* Terminal Agents */
+.btn-launch {
+  width: 100%;
+  padding: 8px 14px;
+  background: rgba(0, 212, 170, 0.1);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.btn-launch:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.pane-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  width: 100%;
+}
+
+.btn-pane {
+  padding: 6px 10px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: all 0.15s;
+  text-align: center;
+}
+
+.btn-pane:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
