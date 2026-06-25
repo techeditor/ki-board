@@ -203,6 +203,32 @@ void drawRectMetadata(Arduino_GFX& rectLcd, const AgentSlot* slots,
   drawAgentTile(rectLcd, slots, selectedAgent, voiceRecording, voiceEditing, 3, rightX, bottomY, tileW, tileH);
 }
 
+void drawDeviceStatusBar(Arduino_GFX& rectLcd, const char* fwVersion,
+                         const char* deviceName, const char* channel,
+                         bool companionOnline) {
+  // Draw a small status bar at the very bottom of the rect LCD
+  const int barH = 14;
+  const int y = rectLcd.height() - barH;
+
+  // Clear the bar area
+  rectLcd.fillRect(0, y, rectLcd.width(), barH, 0x0000);
+
+  // Draw status text
+  rectLcd.setTextSize(1);
+  rectLcd.setCursor(2, y + 3);
+
+  // Online indicator: green dot if online, red if offline
+  uint16_t statusColor = companionOnline ? 0x07E0 : 0xF800;  // green : red
+  rectLcd.fillCircle(6, y + 7, 3, statusColor);
+
+  // Channel and version info
+  char info[48];
+  snprintf(info, sizeof(info), " %s v%s %s", channel, fwVersion, deviceName);
+  rectLcd.setTextColor(0x7BEF);  // light gray
+  rectLcd.setCursor(13, y + 3);
+  rectLcd.print(info);
+}
+
 void drawExprFrame(Arduino_GFX& roundLcd, AgentState selectedState,
                    bool voiceRecording, uint8_t& currentExpr,
                    uint8_t& currentFrame, bool clear) {

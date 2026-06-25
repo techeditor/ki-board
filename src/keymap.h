@@ -17,6 +17,7 @@ enum class ActionType : uint8_t {
     HOTKEY,         // 普通快捷键 (修饰键 + 主键)
     MEDIA,          // 媒体/消费类键 (音量等)
     DOUBLE_TAP,     // 连按两次同一键 (如双击 Control 唤起语音输入)
+    MODE_SWITCH,    // 切换模式 (由上层处理, 不发送按键)
 };
 
 // 一个按键动作的定义

@@ -26,4 +26,10 @@ const char* agentDisplayName(const AgentSlot* slots, uint8_t agentIndex);
 void clearAgentSlot(AgentSlot& agent);
 bool pollAgentRegistrySerial(Stream& serial, AgentSlot* slots, uint8_t& selectedAgent);
 
+// Protocol / companion state
+void agentRegistryBegin();
+
+// Handle a single JSONL line (used by BLE GATT module)
+bool handleAgentRegistryLine(const char* line, AgentSlot* slots, uint8_t& selectedAgent);
+
 #endif // AGENT_REGISTRY_H

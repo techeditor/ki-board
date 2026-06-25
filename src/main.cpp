@@ -10,15 +10,26 @@
 #include <Arduino.h>
 #include "kiro_expressions.h"
 #include "agent_registry.h"
+#include "ble_gatt_comm.h"
+#include "ble_hid.h"
 #include "display_hardware.h"
 #include "hid_actions.h"
+#include "ota_manager.h"
+#include "pairing.h"
 #include "ui_render.h"
+#include "wifi_config.h"
+
+#define _STR(x) #x
+#define STR(x) _STR(x)
+#define FW_VERSION_STR STR(FW_VERSION_MAJOR) "." STR(FW_VERSION_MINOR) "." STR(FW_VERSION_PATCH)
 
 static constexpr uint16_t DEBOUNCE_MS = 35;
 static constexpr uint16_t LONG_PRESS_MS = 700;
 static constexpr uint16_t BACKSPACE_REPEAT_MS = 120;
 static constexpr uint16_t FRAME_INTERVAL_MS = 1000 / EXPR_FPS;
 static constexpr uint16_t DICTATION_COMMIT_DELAY_MS = 160;
+static constexpr uint16_t WIFI_RESET_HOLD_MS = 5000;
+static constexpr uint16_t PAIRING_ENTER_HOLD_MS = 3000;
 
 struct ButtonState {
   bool lastRaw = HIGH;
@@ -35,12 +46,19 @@ static AgentSlot agentSlots[AGENT_COUNT];
 static uint8_t selectedAgent = 0;
 static bool voiceRecording = false;
 static bool voiceEditing = false;
+static bool voiceEngineThirdParty = false;  // true = Companion handles ASR
 static uint8_t currentExpr = 0;
 static uint8_t currentFrame = 0;
 static unsigned long lastFrameMs = 0;
+static bool wifiResetSuppressReleases = false;
+static bool pairingGestureSuppress = false;
 
 static void refreshUi();
 static AgentState agentStateAt(uint8_t agentIndex);
+
+// Exposed for agent_registry command handling
+bool voiceEngineIsThirdParty() { return voiceEngineThirdParty; }
+void setVoiceEngineThirdParty(bool tp) { voiceEngineThirdParty = tp; }
 
 static void drawKey(LogicalKey key) {
   Arduino_GFX* g = selectLogicalScreen(key);
@@ -90,6 +108,9 @@ static AgentState agentStateAt(uint8_t agentIndex) {
 static void refreshUi() {
   drawAllKeys();
   drawRectMetadata(rectDisplay(), agentSlots, selectedAgent, voiceRecording, voiceEditing);
+  const char* ch = companionActiveChannel() == CHANNEL_BLE ? "BLE" :
+                   companionActiveChannel() == CHANNEL_USB ? "USB" : "-";
+  drawDeviceStatusBar(rectDisplay(), FW_VERSION_STR, bleGattCommDeviceName(), ch, companionIsOnline());
   drawExprFrame(roundDisplay(), agentStateAt(selectedAgent), voiceRecording, currentExpr, currentFrame, true);
 }
 
@@ -110,13 +131,23 @@ static void switchAgent() {
 static void startVoiceInput() {
   voiceRecording = true;
   voiceEditing = false;
-  sendVoiceTrigger();
-  Serial.printf("[VOICE] Agent %d recording\n", selectedAgent + 1);
+  // System engine: trigger OS dictation via HID.
+  // Third-party engine: Companion handles recording, no HID needed.
+  if (!voiceEngineThirdParty) {
+    sendVoiceTrigger();
+  }
+  Serial.printf("[VOICE] Agent %d recording (%s)\n",
+                selectedAgent + 1,
+                voiceEngineThirdParty ? "third_party" : "system");
   refreshUi();
 }
 
 static void sendVoiceInput() {
-  hidTap(KEY_RETURN);
+  // System engine submits with HID Return.
+  // Third-party: Companion handles transcribe + paste + Enter.
+  if (!voiceEngineThirdParty) {
+    hidTap(KEY_RETURN);
+  }
   voiceRecording = false;
   voiceEditing = false;
   if (agentSlots[selectedAgent].occupied) {
@@ -128,8 +159,10 @@ static void sendVoiceInput() {
 }
 
 static void stopDictationForEditing() {
-  hidTap(KEY_ESC);
   voiceRecording = false;
+  if (!voiceEngineThirdParty) {
+    hidTap(KEY_ESC);
+  }
   voiceEditing = true;
   Serial.printf("[VOICE] Agent %d stopped dictation, editing input\n", selectedAgent + 1);
   refreshUi();
@@ -181,11 +214,16 @@ static void handleLeftShort() {
 }
 
 static void backspaceFromRecording() {
-  hidTap(KEY_ESC);
-  delay(DICTATION_COMMIT_DELAY_MS);
   voiceRecording = false;
-  voiceEditing = true;
-  hidTap(KEY_BACKSPACE);
+  if (voiceEngineThirdParty) {
+    // Third-party: Companion cancels recording, no HID needed
+    voiceEditing = false;
+  } else {
+    hidTap(KEY_ESC);
+    delay(DICTATION_COMMIT_DELAY_MS);
+    voiceEditing = true;
+    hidTap(KEY_BACKSPACE);
+  }
   Serial.printf("[VOICE] Agent %d stopped dictation and backspaced\n", selectedAgent + 1);
   refreshUi();
 }
@@ -197,7 +235,9 @@ static void handleRightShort() {
   }
 
   if (voiceEditing) {
-    hidTap(KEY_BACKSPACE);
+    if (!voiceEngineThirdParty) {
+      hidTap(KEY_BACKSPACE);
+    }
     Serial.println("[VOICE] Backspace");
     return;
   }
@@ -205,22 +245,59 @@ static void handleRightShort() {
   switchAgent();
 }
 
-static void handleRightLong() {
-  if (voiceRecording) {
-    backspaceFromRecording();
-    return;
-  }
+static constexpr uint16_t AGENT_REMOVE_HOLD_MS = 5000;
 
-  if (voiceEditing) {
-    hidTap(KEY_BACKSPACE);
-    Serial.println("[VOICE] Backspace");
-    return;
-  }
+// --- Button event JSONL emission ---
 
-  handleRightShort();
+static const char* logicalKeyName(LogicalKey key) {
+  switch (key) {
+    case KEY_LEFT_LOGICAL: return "left";
+    case KEY_MIDDLE_LOGICAL: return "middle";
+    case KEY_RIGHT_LOGICAL: return "right";
+    default: return "unknown";
+  }
 }
 
-static constexpr uint16_t AGENT_REMOVE_HOLD_MS = 5000;
+static const char* voiceIntentName(LogicalKey key) {
+  if (key == KEY_MIDDLE_LOGICAL) {
+    if (voiceEditing) return "voice_send_edit";
+    if (voiceRecording) return "voice_commit_send";
+    return "voice_start";
+  }
+  if (key == KEY_LEFT_LOGICAL) {
+    if (voiceRecording) return "voice_commit_edit";
+    if (voiceEditing) return "voice_exit_edit";
+    return "";
+  }
+  if (key == KEY_RIGHT_LOGICAL) {
+    if (voiceEditing) return "voice_delete";
+    if (voiceRecording) return "voice_cancel";
+    return "";
+  }
+  return "";
+}
+
+static void emitButtonEvent(LogicalKey key, const char* action, unsigned long heldMs) {
+  char line[320];
+  const char* intent = voiceIntentName(key);
+  snprintf(
+    line, sizeof(line),
+    "{\"type\":\"button_event\",\"key\":\"%s\",\"action\":\"%s\",\"held_ms\":%lu,"
+    "\"selected_agent\":%u,\"companion_online\":%s,\"voice_recording\":%s,\"voice_editing\":%s,\"voice_intent\":\"%s\"}",
+    logicalKeyName(key),
+    action,
+    heldMs,
+    selectedAgent,
+    companionIsOnline() ? "true" : "false",
+    voiceRecording ? "true" : "false",
+    voiceEditing ? "true" : "false",
+    intent
+  );
+  // Send to Companion via active channel (USB CDC and/or BLE GATT)
+  sendToCompanion(line);
+}
+
+// ---
 
 static void removeCurrentAgentSlot() {
   AgentSlot& agent = agentSlots[selectedAgent];
@@ -230,21 +307,40 @@ static void removeCurrentAgentSlot() {
 }
 
 static void handleButtonRelease(LogicalKey key, unsigned long heldMs) {
+  if (wifiResetSuppressReleases || pairingGestureSuppress) return;
+
+  // During pairing mode, only middle=confirm, left=cancel
+  if (pairingPhase() == PAIRING_PAIRING) {
+    if (key == KEY_MIDDLE_LOGICAL) {
+      pairingConfirm();
+      refreshUi();
+    } else if (key == KEY_LEFT_LOGICAL) {
+      pairingCancel();
+      refreshUi();
+    }
+    return;
+  }
+
   const bool longPress = heldMs >= LONG_PRESS_MS;
+
+  // Emit button_event JSONL for Companion / hook consumption
+  emitButtonEvent(key, longPress ? "long" : "short", heldMs);
+
   if (key == KEY_LEFT_LOGICAL) {
     handleLeftShort();
   } else if (key == KEY_MIDDLE_LOGICAL) {
     handleMiddleShort();
-  } else if (longPress) {
-    if (buttons[KEY_RIGHT_LOGICAL].repeatFired) {
-      return;
-    }
-    if (!voiceRecording && !voiceEditing && heldMs >= AGENT_REMOVE_HOLD_MS) {
-      removeCurrentAgentSlot();
-      return;
-    }
-    handleRightLong();
   } else {
+    // KEY_RIGHT_LOGICAL: long-press has extra guards
+    if (longPress) {
+      if (buttons[KEY_RIGHT_LOGICAL].repeatFired) {
+        return;
+      }
+      if (!voiceRecording && !voiceEditing && heldMs >= AGENT_REMOVE_HOLD_MS) {
+        removeCurrentAgentSlot();
+        return;
+      }
+    }
     handleRightShort();
   }
 }
@@ -262,7 +358,12 @@ static void handleHeldButton(LogicalKey key, ButtonState& btn, unsigned long now
     return;
   }
 
-  hidTap(KEY_BACKSPACE);
+  if (voiceEngineThirdParty) {
+    // Third-party: emit repeat event, Companion handles backspace
+    emitButtonEvent(KEY_RIGHT_LOGICAL, "repeat", now - btn.pressedMs);
+  } else {
+    hidTap(KEY_BACKSPACE);
+  }
   btn.repeatFired = true;
   btn.lastRepeatMs = millis();
   Serial.println("[VOICE] Backspace repeat");
@@ -287,18 +388,77 @@ static void pollButtons() {
         btn.lastRepeatMs = 0;
         btn.repeatFired = false;
       } else {
-        handleButtonRelease(key, now - btn.pressedMs);
+        if (!wifiResetSuppressReleases) {
+          handleButtonRelease(key, now - btn.pressedMs);
+        }
       }
     }
 
     handleHeldButton(key, btn, millis());
   }
+
+  // All-three-keys release suppress reset
+  bool allReleased = true;
+  for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
+    allReleased = allReleased && buttons[i].stable == HIGH;
+  }
+  if (wifiResetSuppressReleases && allReleased) {
+    wifiResetSuppressReleases = false;
+  }
+
+  // WiFi reset gesture: hold all 3 keys for 5 seconds
+  if (!wifiResetSuppressReleases) {
+    bool allPressed = true;
+    for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
+      allPressed = allPressed && buttons[i].stable == LOW;
+    }
+    if (allPressed) {
+      bool heldLongEnough = true;
+      for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
+        heldLongEnough = heldLongEnough && (now - buttons[i].pressedMs >= WIFI_RESET_HOLD_MS);
+      }
+      if (heldLongEnough) {
+        wifiResetSuppressReleases = true;
+        wifiForgetCredentials();
+        Serial.println("[WIFI] All keys held 5s - WiFi credentials reset!");
+        refreshUi();
+      }
+    }
+  }
+
+  // Pairing gesture: hold LEFT + RIGHT (without MIDDLE) for 3s
+  if (pairingGestureSuppress &&
+      buttons[KEY_LEFT_LOGICAL].stable == HIGH &&
+      buttons[KEY_RIGHT_LOGICAL].stable == HIGH) {
+    pairingGestureSuppress = false;
+  }
+
+  const bool leftRightHeld =
+      buttons[KEY_LEFT_LOGICAL].stable == LOW &&
+      buttons[KEY_RIGHT_LOGICAL].stable == LOW &&
+      buttons[KEY_MIDDLE_LOGICAL].stable == HIGH;
+
+  if (!wifiResetSuppressReleases && !pairingGestureSuppress && leftRightHeld &&
+      pairingPhase() != PAIRING_PAIRING &&
+      now - buttons[KEY_LEFT_LOGICAL].pressedMs >= PAIRING_ENTER_HOLD_MS &&
+      now - buttons[KEY_RIGHT_LOGICAL].pressedMs >= PAIRING_ENTER_HOLD_MS) {
+    pairingGestureSuppress = true;
+    pairingEnterMode();
+    refreshUi();
+  }
 }
 
 void setup() {
+  Serial.setRxBufferSize(4096);
   Serial.begin(115200);
 
+  agentRegistryBegin();
   hidBegin();
+  bleHidBegin();
+  bleGattCommSetRegistry(agentSlots, &selectedAgent);
+  bleGattCommBegin(handleAgentRegistryLine);
+  pairingBegin();
+  wifiConfigBegin();
   beginDisplayHardware();
 
   for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
@@ -310,11 +470,22 @@ void setup() {
   refreshUi();
 
   Serial.println("Kiro KB ready (5-screen agent controller)");
+  Serial.printf("  Firmware v%s, OS: %s, HID: %s\n",
+                FW_VERSION_STR, hidOsPlatformName(),
+                hidGetOutputMode() == HID_OUTPUT_BLE ? "BLE" : "USB");
   printKeyWiring();
 }
 
 void loop() {
   unsigned long now = millis();
+
+  wifiConfigLoop();
+  bleGattCommLoop();
+  otaLoop();
+
+  if (pairingPoll(now)) {
+    refreshUi();
+  }
 
   if (now - lastFrameMs >= FRAME_INTERVAL_MS) {
     lastFrameMs = now;

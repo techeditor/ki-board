@@ -1,6 +1,28 @@
 #include "agent_registry.h"
+#include "hid_actions.h"
+#include "wifi_config.h"
+#include "ble_gatt_comm.h"
+#include "pairing.h"
+#include "ota_manager.h"
 #include <ArduinoJson.h>
 #include <cstring>
+
+// Defined in main.cpp
+extern void setVoiceEngineThirdParty(bool tp);
+
+// Protocol version
+static constexpr uint8_t PROTOCOL_VERSION = 1;
+
+// Firmware version (injected by auto_version.py)
+#ifndef FW_VERSION_MAJOR
+#define FW_VERSION_MAJOR 0
+#define FW_VERSION_MINOR 1
+#define FW_VERSION_PATCH 0
+#endif
+
+void agentRegistryBegin() {
+  // No local state to initialize; heartbeat is managed by ble_gatt_comm
+}
 
 const char* agentStateName(AgentState state) {
   switch (state) {
@@ -101,18 +123,29 @@ static bool applyRegistryEvent(AgentSlot* slots, uint8_t& selectedAgent,
   return true;
 }
 
-static bool handleRegistryLine(AgentSlot* slots, uint8_t& selectedAgent, const char* line) {
-  JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, line);
-  if (err) {
-    return false;
-  }
+// --- Command handlers (each returns true if UI refresh needed) ---
 
-  const char* type = doc["type"] | "";
-  if (strcmp(type, "agent_state") != 0) {
-    return false;
-  }
+static bool cmdHello(const JsonDocument& doc) {
+  (void)doc;
+  companionHeartbeatUsb();
+  char resp[192];
+  snprintf(resp, sizeof(resp),
+    "{\"type\":\"hello_ack\",\"protocol\":%d,\"fw\":\"%d.%d.%d\","
+    "\"capabilities\":[\"usb_cdc\",\"ble_gatt\",\"voice_state\"]}",
+    PROTOCOL_VERSION, FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH);
+  sendToCompanion(resp);
+  Serial.println("[PROTO] hello_ack sent");
+  return false;
+}
 
+static bool cmdPing(const JsonDocument& doc) {
+  (void)doc;
+  companionHeartbeatUsb();
+  sendToCompanion("{\"type\":\"pong\",\"protocol\":1}");
+  return false;
+}
+
+static bool cmdAgentState(const JsonDocument& doc, AgentSlot* slots, uint8_t& selectedAgent) {
   const char* stateText = doc["state"] | "";
   AgentState state = AGENT_IDLE;
   if (strcmp(stateText, "running") == 0) {
@@ -120,15 +153,109 @@ static bool handleRegistryLine(AgentSlot* slots, uint8_t& selectedAgent, const c
   } else if (strcmp(stateText, "error") == 0) {
     state = AGENT_ERROR;
   }
-
   return applyRegistryEvent(
-    slots,
-    selectedAgent,
-    doc["agent_name"] | "",
-    state,
-    doc["session_id"] | "",
-    doc["cwd"] | ""
+    slots, selectedAgent,
+    doc["agent_name"] | "", state,
+    doc["session_id"] | "", doc["cwd"] | ""
   );
+}
+
+static bool cmdSetOsPlatform(const JsonDocument& doc, AgentSlot*, uint8_t&) {
+  const char* platform = doc["platform"] | "";
+  if (strcmp(platform, "windows") == 0) {
+    hidSetOsPlatform(OS_WINDOWS);
+  } else if (strcmp(platform, "macos") == 0) {
+    hidSetOsPlatform(OS_MACOS);
+  }
+  return true;
+}
+
+static bool cmdSetHidMode(const JsonDocument& doc, AgentSlot*, uint8_t&) {
+  const char* mode = doc["mode"] | "";
+  if (strcmp(mode, "ble") == 0) {
+    hidSetOutputMode(HID_OUTPUT_BLE);
+  } else if (strcmp(mode, "usb") == 0) {
+    hidSetOutputMode(HID_OUTPUT_USB);
+  }
+  return true;
+}
+
+static bool cmdSetWifi(const JsonDocument& doc, AgentSlot*, uint8_t&) {
+  const char* ssid = doc["ssid"] | "";
+  const char* password = doc["password"] | "";
+  if (ssid[0]) {
+    wifiSaveCredentials(String(ssid), String(password));
+  }
+  return true;
+}
+
+static bool cmdForgetWifi(const JsonDocument& doc, AgentSlot*, uint8_t&) {
+  (void)doc;
+  wifiForgetCredentials();
+  return true;
+}
+
+static bool cmdVoiceEngine(const JsonDocument& doc, AgentSlot*, uint8_t&) {
+  const char* engine = doc["engine"] | "";
+  setVoiceEngineThirdParty(strcmp(engine, "third_party") == 0);
+  Serial.printf("[VOICE] engine set: %s\n", engine);
+  return true;
+}
+
+static bool handleRegistryLine(AgentSlot* slots, uint8_t& selectedAgent, const char* line) {
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, line);
+  if (err) {
+    return false;
+  }
+
+  // Check pairing first — it may consume the message
+  PairLineAction pairAction = pairingHandleLine(doc);
+  if (pairAction == PAIR_LINE_CONSUMED) {
+    return true;  // UI refresh for pairing state changes
+  }
+
+  // Check OTA commands
+  if (otaHandleCommand(doc, Serial)) {
+    return true;
+  }
+
+  const char* type = doc["type"] | "";
+
+  // --- Command dispatch table ---
+  // Each handler returns: true = UI refresh needed, false = no refresh.
+  // A special sentinel (-1 cast) means "not matched" — fall through.
+
+  // Protocol handshake: hello / companion_hello
+  if (strcmp(type, "hello") == 0 || strcmp(type, "companion_hello") == 0) {
+    return cmdHello(doc);
+  }
+  // Protocol heartbeat: ping / companion_ping
+  if (strcmp(type, "ping") == 0 || strcmp(type, "companion_ping") == 0) {
+    return cmdPing(doc);
+  }
+
+  // Single-type commands via dispatch table
+  struct CmdEntry {
+    const char* type;
+    bool (*handler)(const JsonDocument& doc, AgentSlot* slots, uint8_t& sel);
+  };
+  static const CmdEntry commands[] = {
+    {"agent_state",     cmdAgentState},
+    {"set_os_platform", cmdSetOsPlatform},
+    {"set_hid_mode",    cmdSetHidMode},
+    {"set_wifi",        cmdSetWifi},
+    {"forget_wifi",     cmdForgetWifi},
+    {"voice_engine",    cmdVoiceEngine},
+  };
+
+  for (const auto& cmd : commands) {
+    if (strcmp(type, cmd.type) == 0) {
+      return cmd.handler(doc, slots, selectedAgent);
+    }
+  }
+
+  return false;
 }
 
 bool pollAgentRegistrySerial(Stream& serial, AgentSlot* slots, uint8_t& selectedAgent) {
@@ -160,4 +287,8 @@ bool pollAgentRegistrySerial(Stream& serial, AgentSlot* slots, uint8_t& selected
   }
 
   return changed;
+}
+
+bool handleAgentRegistryLine(const char* line, AgentSlot* slots, uint8_t& selectedAgent) {
+  return handleRegistryLine(slots, selectedAgent, line);
 }
