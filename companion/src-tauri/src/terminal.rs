@@ -23,18 +23,25 @@ pub fn launch_agents(project_dir: &str) -> Result<(), String> {
     // wt.exe uses `;` as action separator in its OWN argument parsing.
     // We must NOT use cmd /c (which interprets `;` as its own separator).
     // Instead, call wt.exe directly and pass all args as a single raw command line.
+    // WT internal tree traversal (nextInOrder) is depth-first.
+    // To get cycle: top-left -> top-right -> bottom-left -> bottom-right
+    // we split horizontally first (top/bottom), then split each row vertically.
+    //
+    // Layout:
+    //   top-left(planner)   top-right(coder)
+    //   bottom-left(runner) bottom-right(reviewer)
     let args = [
         "new-tab", "--title", "planner", "kiro-cli", "chat", "--agent", "planner", "--trust-all-tools",
         ";",
-        "split-pane", "--vertical", "--size", "0.5", "--title", "reviewer", "kiro-cli", "chat", "--agent", "reviewer", "--trust-all-tools",
-        ";",
-        "move-focus", "left",
-        ";",
-        "split-pane", "--horizontal", "--size", "0.5", "--title", "coder", "kiro-cli", "chat", "--agent", "coder", "--trust-all-tools",
-        ";",
-        "move-focus", "right",
-        ";",
         "split-pane", "--horizontal", "--size", "0.5", "--title", "runner", "kiro-cli", "chat", "--agent", "runner", "--trust-all-tools",
+        ";",
+        "move-focus", "up",
+        ";",
+        "split-pane", "--vertical", "--size", "0.5", "--title", "coder", "kiro-cli", "chat", "--agent", "coder", "--trust-all-tools",
+        ";",
+        "move-focus", "down",
+        ";",
+        "split-pane", "--vertical", "--size", "0.5", "--title", "reviewer", "kiro-cli", "chat", "--agent", "reviewer", "--trust-all-tools",
     ];
 
     Command::new("wt.exe")
@@ -54,5 +61,15 @@ pub fn focus_pane(direction: &str) -> Result<(), String> {
         .args(["-w", "0", "move-focus", direction])
         .status()
         .map_err(|e| format!("wt.exe move-focus failed: {}", e))?;
+    Ok(())
+}
+
+/// Focus a specific pane by its index (0-based creation order).
+/// Requires Alt+1~9 keybindings installed via setup_wt_keybinding.ps1.
+pub fn focus_pane_by_id(id: u32) -> Result<(), String> {
+    Command::new("wt.exe")
+        .args(["-w", "0", "focus-pane", "--target", &id.to_string()])
+        .status()
+        .map_err(|e| format!("wt.exe focus-pane failed: {}", e))?;
     Ok(())
 }

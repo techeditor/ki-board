@@ -256,3 +256,133 @@ body {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Board State */
+.state-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.state-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.state-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-dim);
+}
+
+.state-value {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.badge-yellow {
+  background: rgba(255, 165, 2, 0.15);
+  color: #ffa502;
+  border: 1px solid #ffa502;
+}
+
+.badge-dim {
+  background: rgba(136, 136, 136, 0.1);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+}
+
+/* Agent Grid (2x2) */
+.agent-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+}
+
+.agent-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  transition: border-color 0.2s;
+}
+
+.agent-tile.agent-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 4px rgba(0, 212, 170, 0.3);
+}
+
+.agent-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.agent-state {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.agent-idle { color: var(--text-dim); }
+.agent-running { color: var(--green); }
+.agent-error { color: var(--red); }
+
+.agent-cwd {
+  font-size: 9px;
+  color: var(--text-dim);
+  max-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Side-by-side cards */
+.card-row {
+  display: flex;
+  gap: 8px;
+}
+
+.card-half {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Header right section */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Send form */
+.send-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  width: 100%;
+}
+
+.send-input {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Cascadia Code", monospace;
+  font-size: 11px;
+}
+
+.send-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}

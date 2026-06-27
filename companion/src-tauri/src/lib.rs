@@ -9,6 +9,7 @@
 //! - System tray with connection indicator
 
 mod hook_server;
+mod protocol;
 mod serial_transport;
 mod terminal;
 
@@ -48,7 +49,7 @@ fn send_to_board(state: tauri::State<'_, Arc<AppState>>, message: String) -> Res
 }
 
 #[tauri::command]
-fn launch_agents(app_handle: tauri::AppHandle) -> Result<(), String> {
+fn launch_agents(_app_handle: tauri::AppHandle) -> Result<(), String> {
     // Determine project root directory
     let exe_dir = std::env::current_exe()
         .ok()
@@ -71,6 +72,11 @@ fn launch_agents(app_handle: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn focus_pane(direction: String) -> Result<(), String> {
     terminal::focus_pane(&direction)
+}
+
+#[tauri::command]
+fn focus_pane_by_id(id: u32) -> Result<(), String> {
+    terminal::focus_pane_by_id(id)
 }
 
 // --- Background tasks ---
@@ -100,15 +106,53 @@ async fn serial_manager(
                     }));
 
                     // Send hello handshake
-                    let hello = r#"{"type":"hello","protocol":1,"client":"companion","version":"0.1.0"}"#;
-                    let _ = send_line(&state.port, hello);
+                    let hello = protocol::hello_payload();
+                    let _ = send_line(&state.port, &hello);
 
-                    // Read loop — forward board messages to frontend
+                    // Read loop — parse and forward board messages to frontend
                     let reader = std::io::BufReader::new(port);
                     for line in reader.lines() {
                         match line {
                             Ok(l) if !l.is_empty() => {
+                                // Always emit raw message for log
                                 let _ = app_handle.emit("board-message", &l);
+
+                                // Parse and emit typed events
+                                if let Some(msg) = protocol::parse_board_message(&l) {
+                                    match &msg {
+                                        protocol::BoardMessage::HelloAck { fw, protocol: proto, capabilities, .. } => {
+                                            let info = protocol::DeviceInfo {
+                                                firmware_version: fw.clone().unwrap_or_default(),
+                                                protocol: proto.unwrap_or(1),
+                                                capabilities: capabilities.clone().unwrap_or_default(),
+                                                connected_since: Some(std::time::SystemTime::now()
+                                                    .duration_since(std::time::UNIX_EPOCH)
+                                                    .unwrap_or_default()
+                                                    .as_millis() as u64),
+                                            };
+                                            let _ = app_handle.emit("device-info", &info);
+                                        }
+                                        protocol::BoardMessage::ButtonEvent {
+                                            key, action, selected_agent,
+                                            voice_recording, voice_editing, voice_intent, ..
+                                        } => {
+                                            let board_state = protocol::BoardState {
+                                                selected_agent: selected_agent.unwrap_or(0),
+                                                voice_recording: voice_recording.unwrap_or(false),
+                                                voice_editing: voice_editing.unwrap_or(false),
+                                                last_button: key.clone(),
+                                                last_action: action.clone(),
+                                                last_intent: voice_intent.clone().unwrap_or_default(),
+                                            };
+                                            let _ = app_handle.emit("board-state", &board_state);
+                                        }
+                                        protocol::BoardMessage::AgentState { .. } => {
+                                            // Forward agent_state from serial to frontend
+                                            let _ = app_handle.emit("agent-state", &serde_json::from_str::<serde_json::Value>(&l).unwrap_or_default());
+                                        }
+                                        _ => {}
+                                    }
+                                }
                             }
                             Err(e) => {
                                 // Timeout is normal (non-blocking read), only break on real errors
@@ -157,7 +201,7 @@ async fn heartbeat_task(state: Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         if *state.connected.lock().unwrap() {
-            let _ = send_line(&state.port, r#"{"type":"ping","protocol":1}"#);
+            let _ = send_line(&state.port, &protocol::ping_payload());
         }
     }
 }
@@ -179,7 +223,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(state_for_tauri.clone())
-        .invoke_handler(tauri::generate_handler![get_device_status, send_to_board, launch_agents, focus_pane])
+        .invoke_handler(tauri::generate_handler![get_device_status, send_to_board, launch_agents, focus_pane, focus_pane_by_id])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // Hide to tray instead of quitting
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(move |app| {
             // --- System tray ---
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -205,6 +256,7 @@ pub fn run() {
 
             // --- Spawn background tasks ---
             let app_handle = app.handle().clone();
+            let app_handle_hook = app.handle().clone();
             let state_serial = state.clone();
             let state_hook = state.clone();
             let state_hb = state.clone();
@@ -214,7 +266,7 @@ pub fn run() {
 
             tauri::async_runtime::spawn(serial_manager(state_serial, app_handle));
             tauri::async_runtime::spawn(hook_forwarder(state_hook, rx_hook));
-            tauri::async_runtime::spawn(hook_server::run_hook_server(tx_hook));
+            tauri::async_runtime::spawn(hook_server::run_hook_server(tx_hook, app_handle_hook));
             tauri::async_runtime::spawn(heartbeat_task(state_hb));
 
             Ok(())

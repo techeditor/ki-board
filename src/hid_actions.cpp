@@ -136,15 +136,17 @@ void sendCommandRightBracket() {
 
 void sendSwitchPane() {
   if (s_osPlatform == OS_WINDOWS) {
-    // Windows: Alt+Right to switch pane in Windows Terminal
+    // Windows: Alt+] to cycle panes in Windows Terminal (nextInOrder)
+    // Requires user to add keybinding in WT settings.json:
+    //   { "command": { "action": "moveFocus", "direction": "nextInOrder" }, "keys": "alt+]" }
     if (s_hidMode == HID_OUTPUT_BLE) {
-      KeyAction action = {ActionType::HOTKEY, BleMod::LALT, BleKey::RIGHT, 0, "Alt+Right"};
+      KeyAction action = {ActionType::HOTKEY, BleMod::LALT, BleKey::RIGHTBRACE, 0, "Alt+]"};
       bleHidSendAction(action);
     } else {
-      usbCombo(KEY_LEFT_ALT, KEY_RIGHT_ARROW);
+      usbCombo(KEY_LEFT_ALT, ']');
     }
   } else {
-    // macOS: Cmd+] to switch split in Ghostty/iTerm
+    // macOS: Cmd+] to switch split in Ghostty/iTerm (cycles automatically)
     sendCommandRightBracket();
   }
 }

@@ -1,13 +1,6 @@
 #include "display_hardware.h"
 #include "pins.h"
 
-// Board soldering variant switch:
-//   0 = normal PCB wiring
-//   1 = physical ScreenKey 1 and ScreenKey 3 are swapped by soldering
-#ifndef KIRO_HW_SWAP_KEY1_KEY3
-#define KIRO_HW_SWAP_KEY1_KEY3 0
-#endif
-
 // Round LCD (J5) - GC9D01 160x160
 static Arduino_ESP32SPI busRound(PIN_RLCD_DC, PIN_RLCD_CS, PIN_SPIB_CLK, PIN_SPIB_MOSI, -1, FSPI);
 static Arduino_GC9D01 roundLcd(&busRound, PIN_RLCD_RST, 0, false);
@@ -41,14 +34,6 @@ Arduino_GFX& rectDisplay() {
 KeyBinding bindingForLogical(LogicalKey key) {
   if (key == KEY_MIDDLE_LOGICAL) {
     return {1, PIN_SK2_KEY};
-  }
-
-  // The soldering variant swaps the whole logical key, not just the input pin:
-  // display content and button action must move together.
-  if (KIRO_HW_SWAP_KEY1_KEY3) {
-    return (key == KEY_LEFT_LOGICAL)
-      ? KeyBinding{2, PIN_SK3_KEY}
-      : KeyBinding{0, PIN_SK1_KEY};
   }
 
   return (key == KEY_LEFT_LOGICAL)
@@ -119,8 +104,6 @@ void printKeyWiring() {
   KeyBinding leftBinding = bindingForLogical(KEY_LEFT_LOGICAL);
   KeyBinding middleBinding = bindingForLogical(KEY_MIDDLE_LOGICAL);
   KeyBinding rightBinding = bindingForLogical(KEY_RIGHT_LOGICAL);
-  Serial.printf("[HW] key wiring: %s\n",
-                KIRO_HW_SWAP_KEY1_KEY3 ? "swap-key1-key3" : "normal");
   Serial.printf("[HW] left: screen SK%d + key GPIO%d\n",
                 leftBinding.screenIndex + 1,
                 leftBinding.keyPin);
@@ -130,6 +113,4 @@ void printKeyWiring() {
   Serial.printf("[HW] right: screen SK%d + key GPIO%d\n",
                 rightBinding.screenIndex + 1,
                 rightBinding.keyPin);
-  Serial.printf("[HW] logical swap couples display and action: %s\n",
-                KIRO_HW_SWAP_KEY1_KEY3 ? "enabled" : "disabled");
 }

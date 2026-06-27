@@ -200,12 +200,13 @@ python scripts/kiro_board_hook.py --agent-name planner --serial-port COM4
 | 屏幕花屏/不亮 | 检查 SPI 接线，确认 CS 片选正确 |
 | Hook 事件不显示 | 确认 Companion 运行中或 hook 脚本指向正确的 CDC 口 |
 | Windows 上 cargo 找不到 link.exe | 加载 vcvarsall.bat x64 环境后再编译 |
+| 启动 agent 时短暂弹出控制台窗口 | kiro-cli 内部行为，见下方"已知问题"说明 |
 
 ---
 
 ## 9. Windows Terminal 窗格操作
 
-键盘配合 Windows Terminal 的多窗格使用，实现类似 macOS Ghostty 的多 Agent split 工作流。
+键盘配合 Windows Terminal 的多窗格使用，实现多 Agent 四象限工作流。
 
 ### 窗格管理快捷键
 
@@ -221,27 +222,108 @@ python scripts/kiro_board_hook.py --agent-name planner --serial-port COM4
 | 调整窗格大小 | `Alt+Shift+方向键` |
 | 切换缩放（最大化单窗格） | `Ctrl+Shift+鼠标左键点击窗格` |
 
+### 绝对定位快捷键（Alt+N 直达窗格）
+
+Windows Terminal 默认只支持方向键式的相对导航，不适合快速切换到指定 Agent。
+使用 `scripts/wt-pane-hotkeys.ps1` 脚本可一键注入 `Alt+1~9` 绝对定位快捷键：
+
+```powershell
+# 注入快捷键（修改 Windows Terminal settings.json）
+.\scripts\wt-pane-hotkeys.ps1 -Install
+
+# 复原（移除注入的快捷键，恢复原配置）
+.\scripts\wt-pane-hotkeys.ps1 -Remove
+```
+
+注入后按 `Alt+N` 直接跳转到第 N 个窗格（按创建顺序编号，从 1 开始）。
+
+脚本特性：
+- 自动检测 Store 版 / Preview 版 / 便携版 Windows Terminal 配置路径
+- 修改前自动备份 `settings.json` → `settings.json.bak`
+- 通过隐藏标记字段识别注入条目，不会误删用户原有快捷键
+- 幂等操作，重复 `-Install` 不会产生重复条目
+
 ### 推荐布局（4 Agent 四象限）
 
 ```
-┌───────────┬───────────┐
-│  Agent 1  │  Agent 3  │
-│ (planner) │ (reviewer)│
-├───────────┼───────────┤
-│  Agent 2  │  Agent 4  │
-│  (coder)  │  (runner) │
-└───────────┴───────────┘
+┌─────────────────┬──────────────────┐
+│  Alt+1: planner │  Alt+2: coder    │
+│     (左上)      │     (右上)       │
+├─────────────────┼──────────────────┤
+│  Alt+3: runner  │  Alt+4: reviewer │
+│     (左下)      │     (右下)       │
+└─────────────────┴──────────────────┘
 ```
 
-创建步骤：
+### 一键启动 4 个 Agent（推荐）
+
+使用脚本自动创建 2×2 窗格并启动全部 Agent：
+
+```powershell
+# PowerShell 版
+.\scripts\start_demo_agents.ps1
+
+# 或 CMD 版
+.\scripts\start_demo_agents.bat
+```
+
+脚本按以下顺序创建窗格（确保 pane ID 与 Alt+N 一一对应）：
+1. `new-tab` → planner (pane 0, 左上)
+2. `split-pane --vertical` → coder (pane 1, 右上)
+3. `move-focus left` + `split-pane --horizontal` → runner (pane 2, 左下)
+4. `move-focus right` + `split-pane --horizontal` → reviewer (pane 3, 右下)
+
+### 手动创建步骤
+
+如果不用一键脚本，手动创建 2×2 布局：
 1. 打开 Windows Terminal
-2. `Alt+Shift++` 垂直拆分 → 得到左右两栏
-3. 左栏聚焦，`Alt+Shift+–` 水平拆分 → 左栏变成上下两格
-4. 右栏聚焦（`Alt+→`），`Alt+Shift+–` 水平拆分 → 右栏也变成上下两格
-5. 每个窗格分别启动一个 Kiro agent
+2. `Alt+Shift++` 垂直拆分 → 得到左右两栏（左=planner, 右=coder）
+3. 左栏聚焦，`Alt+Shift+–` 水平拆分 → 左栏上下两格（上=planner, 下=runner）
+4. 右栏聚焦（`Alt+→`），`Alt+Shift+–` 水平拆分 → 右栏上下两格（上=coder, 下=reviewer）
+5. 每个窗格分别启动对应的 Kiro agent
 
 ### Ki-board 与 Windows Terminal 的配合
 
-固件在 Windows 模式下，**右键**（切换 Agent）发送的是 `Alt+→`，即切换到右侧窗格。连续按右键可在各窗格间循环切换。
+固件在 Windows 模式下，**右键**（切换 Agent）发送 `Alt+→`，即切换到右侧窗格。
+
+配合绝对定位快捷键，ki-board 可以直接发送 `Alt+1~4` 跳转到指定 Agent 窗格（需在 Web 配置中设置对应按键映射）。
 
 > 如果需要自定义窗格切换快捷键，可在 Windows Terminal 的 `settings.json` 中修改 `nextPane` / `prevPane` 的 keybinding，并相应修改固件中 `hid_actions.cpp` 的 `sendSwitchPane()` 实现。
+
+### 已知问题：启动时短暂弹出控制台窗口（Windows）
+
+**现象**：运行 `start_demo_agents.ps1` 启动 4 个 Agent 后，会有若干控制台窗口短暂闪现后自动关闭。
+
+**排查过程**：
+1. 用进程监控脚本抓取新 `conhost.exe` 实例，确认弹窗是 console 分配导致
+2. 尝试 `pythonw` 替换 hook 中的 `python3` → 无效
+3. 尝试 `hook_launcher.pyw` + `CREATE_NO_WINDOW` wrapper → 无效
+4. 对照实验：用 `cmd /k echo` 替代 `kiro-cli` 启动同样的 2×2 窗格 → 无弹窗
+
+**根因**：弹窗来自 `kiro-cli` 自身的初始化过程，与 hook 脚本无关。`kiro-cli` 在启动时内部会 spawn 子进程（推测为 LSP server、MCP server 或认证检查等），这些子进程在 Windows 上没有指定 `CREATE_NO_WINDOW` 创建标志，导致 OS 为它们分配了 `conhost.exe`（控制台宿主进程），表现为短暂的黑窗口闪烁。
+
+**影响**：仅在 Agent 首次启动时出现（约 1-2 秒），运行过程中不会再出现。不影响功能。
+
+**解决状态**：属于 kiro-cli 上游问题，无法从项目层面修复。等待 kiro-cli 后续版本改进子进程创建方式。
+
+
+---
+
+## 10. Windows Terminal 窗格循环切换配置
+
+固件 Windows 模式下，**右键**（切换 Agent）发送 `Alt+]`，需要 Windows Terminal 配置对应快捷键。
+
+**必须配置**：打开 Windows Terminal 设置 → 左下角"打开 JSON 文件"（`settings.json`），在 `actions` 数组中添加：
+
+```json
+{ "command": { "action": "moveFocus", "direction": "nextInOrder" }, "keys": "alt+]" }
+```
+
+配置后效果：`Alt+]` 按创建顺序循环切换窗格（planner → reviewer → runner → coder → planner...），与 macOS Ghostty 的 `Cmd+]` 行为一致。
+
+### 平台快捷键对照
+
+| 平台 | 切换快捷键 | 终端 | 行为 |
+|------|-----------|------|------|
+| macOS | `Cmd+]` | Ghostty / iTerm | 内置循环，无需配置 |
+| Windows | `Alt+]` | Windows Terminal | 需添加上述 keybinding |

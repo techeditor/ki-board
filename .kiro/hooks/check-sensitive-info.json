@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Sensitive Info Check Before Commit",
+      "trigger": "PreToolUse",
+      "description": "Reminds to check for sensitive info before git commit operations",
+      "matcher": "execute_pwsh",
+      "action": {
+        "type": "agent",
+        "prompt": "If this command involves `git commit` or `git add`, first verify that no sensitive information (passwords, API keys, tokens, WiFi credentials, private keys) is being committed. Review the staged files for any hardcoded secrets before proceeding. If unsure, run `bash scripts/check_sensitive_info.sh` first."
+      }
+    }
+  ]
+}

@@ -66,3 +66,4 @@ assets/kiro_*.gif
 
 ref.local/
 docs.local/
+dist-release-*/
