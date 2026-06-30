@@ -1,152 +1,167 @@
-/**
- * ble_gatt_comm.cpp - BLE GATT bidirectional JSONL communication
- *
- * Implements a custom BLE Service with RX (write) and TX (notify)
- * characteristics for Companion App communication.
- *
- * Service UUID:  6b69726f-6b62-0001-8000-00805f9b34fb  ("kiro-kb-0001")
- * RX Char UUID:  6b69726f-6b62-0002-8000-00805f9b34fb  (Companion -> Board)
- * TX Char UUID:  6b69726f-6b62-0003-8000-00805f9b34fb  (Board -> Companion)
- */
-
 #include "ble_gatt_comm.h"
+#include "config.h"
 #include "pairing.h"
 #include <NimBLEDevice.h>
-#include <Preferences.h>
-#include <esp_mac.h>
 
-// UUIDs
+// Custom Kiro companion service, now on NimBLE (so BLE HID can later coexist on
+// the same host stack). Public API is unchanged.
+
 static const char* SERVICE_UUID = "6b69726f-6b62-0001-8000-00805f9b34fb";
-static const char* RX_CHAR_UUID = "6b69726f-6b62-0002-8000-00805f9b34fb";
-static const char* TX_CHAR_UUID = "6b69726f-6b62-0003-8000-00805f9b34fb";
+static const char* RX_UUID = "6b69726f-6b62-0002-8000-00805f9b34fb";
+static const char* TX_UUID = "6b69726f-6b62-0003-8000-00805f9b34fb";
 
-static constexpr uint16_t COMPANION_TIMEOUT_MS = 10000;
-static constexpr uint8_t  RX_BUF_SIZE = 255;
-
-// State
 static NimBLEServer* s_server = nullptr;
-static NimBLECharacteristic* s_txChar = nullptr;
-static NimBLECharacteristic* s_rxChar = nullptr;
-static bool s_connected = false;
-static unsigned long s_lastHeartbeatBleMs = 0;
-static unsigned long s_lastHeartbeatUsbMs = 0;
-static CompanionChannel s_activeChannel = CHANNEL_NONE;
-
+static NimBLECharacteristic* s_tx = nullptr;
+static String s_rxBuffer;
+static String s_boardId;
+static char s_deviceName[16] = "Kiro KB";
+static BleGattLineHandler s_handler = nullptr;
 static AgentSlot* s_slots = nullptr;
 static uint8_t* s_selectedAgent = nullptr;
-static BleGattLineHandler s_lineHandler = nullptr;
 
-// Receive buffer for assembling JSONL lines from chunked writes
-static char s_rxBuf[512];
-static size_t s_rxLen = 0;
-
-// Board identity
-static char s_boardId[18] = "";
-static char s_deviceName[24] = "ki-board";
-
-static void generateBoardId() {
-  uint8_t mac[6];
-  esp_read_mac(mac, ESP_MAC_BT);
-  snprintf(s_boardId, sizeof(s_boardId),
-           "%02X:%02X:%02X:%02X:%02X:%02X",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  // Device name includes last 4 hex digits of MAC for uniqueness
-  snprintf(s_deviceName, sizeof(s_deviceName),
-           "ki-board-%02X%02X", mac[4], mac[5]);
+static void notifyBytes(const uint8_t* data, size_t size) {
+  if (!s_tx) {
+    Serial.println("[BLE-GATT] notify skipped: tx not ready");
+    return;
+  }
+  size_t offset = 0;
+  while (offset < size) {
+    size_t chunk = min<size_t>(180, size - offset);
+    s_tx->setValue(data + offset, chunk);
+    s_tx->notify();
+    delay(2);
+    offset += chunk;
+  }
 }
 
-static void processLine(const char* line) {
-  if (!s_lineHandler || !s_slots || !s_selectedAgent) return;
-  s_lineHandler(line, s_slots, *s_selectedAgent);
-}
+class BleNotifyPrint : public Print {
+public:
+  // Buffer outgoing bytes and flush one whole line per notification. ArduinoJson
+  // serializes byte-by-byte through Print; one notification per byte floods the
+  // link and lets concurrent senders interleave. Buffering until '\n' makes each
+  // JSON line a single notification, matching bleGattCommSendLine().
+  size_t write(uint8_t b) override {
+    appendByte(b);
+    return 1;
+  }
 
-// --- NimBLE Callbacks ---
-// NOTE: We do NOT set a ServerCallbacks here because HijelHID_BLEKeyboard
-// already owns the NimBLE server callbacks. Setting our own would overwrite
-// the HID library's callbacks (NimBLE only supports one ServerCallbacks).
-// Instead, we detect BLE connect/disconnect by polling getConnectedCount()
-// in bleGattCommLoop().
-
-class RxCharCallbacks : public NimBLECharacteristicCallbacks {
-  void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& connInfo) override {
-    std::string val = chr->getValue();
-    for (size_t i = 0; i < val.length(); i++) {
-      char c = val[i];
-      if (c == '\r') continue;
-      if (c == '\n') {
-        s_rxBuf[s_rxLen] = '\0';
-        if (s_rxLen > 0 && s_rxBuf[0] == '{') {
-          s_lastHeartbeatBleMs = millis();
-          processLine(s_rxBuf);
-        }
-        s_rxLen = 0;
-      } else if (s_rxLen + 1 < sizeof(s_rxBuf)) {
-        s_rxBuf[s_rxLen++] = c;
-      } else {
-        s_rxLen = 0;  // overflow, discard
-      }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    for (size_t i = 0; i < size; i++) {
+      appendByte(buffer[i]);
     }
-    // Handle case where a complete message arrives without trailing newline
-    // (some clients send messages as complete writes)
-    if (s_rxLen > 0 && s_rxBuf[0] == '{') {
-      // Check if it looks like a complete JSON object
-      if (s_rxBuf[s_rxLen - 1] == '}') {
-        s_rxBuf[s_rxLen] = '\0';
-        s_lastHeartbeatBleMs = millis();
-        processLine(s_rxBuf);
-        s_rxLen = 0;
-      }
+    return size;
+  }
+
+private:
+  String m_lineBuffer;
+
+  void appendByte(uint8_t b) {
+    if (b == '\r') {
+      return;
+    }
+    m_lineBuffer += static_cast<char>(b);
+    if (b == '\n' || m_lineBuffer.length() >= 512) {
+      notifyBytes(reinterpret_cast<const uint8_t*>(m_lineBuffer.c_str()),
+                  m_lineBuffer.length());
+      m_lineBuffer = "";
     }
   }
 };
 
-static RxCharCallbacks s_rxCb;
+static BleNotifyPrint s_blePrint;
 
-// --- Public API ---
+static void handleRxByte(char ch) {
+  if (ch == '\r') {
+    return;
+  }
+  if (ch == '\n') {
+    if (s_rxBuffer.length() > 0 && s_handler && s_slots && s_selectedAgent) {
+      Serial.printf("[BLE-GATT] rx line: %s\n", s_rxBuffer.c_str());
+      // Pairing/auth gate runs first; only forward non-privileged or
+      // authenticated lines to the normal handler.
+      if (pairingHandleLine(s_rxBuffer.c_str(), s_blePrint, PAIR_TRANSPORT_BLE) == PAIR_LINE_FORWARD) {
+        s_handler(s_rxBuffer.c_str(), s_slots, *s_selectedAgent, s_blePrint, CHANNEL_BLE);
+      }
+    }
+    s_rxBuffer = "";
+    return;
+  }
+  if (s_rxBuffer.length() < 1024) {
+    s_rxBuffer += ch;
+  } else {
+    s_rxBuffer = "";
+  }
+}
+
+class KiroServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+    Serial.println("[BLE-GATT] companion connected");
+  }
+
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+    Serial.println("[BLE-GATT] companion disconnected");
+    pairingOnDisconnect(PAIR_TRANSPORT_BLE);
+    // Keep the board discoverable for the next central (and, later, alongside a
+    // system HID connection).
+    NimBLEDevice::startAdvertising();
+  }
+};
+
+class KiroRxCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
+    NimBLEAttValue value = characteristic->getValue();
+    for (size_t i = 0; i < value.length(); i++) {
+      handleRxByte(static_cast<char>(value[i]));
+    }
+  }
+};
 
 void bleGattCommBegin(BleGattLineHandler handler) {
-  s_lineHandler = handler;
-  generateBoardId();
+  s_handler = handler;
 
-  // NimBLEDevice may already be initialized by bleHidBegin().
-  // If not, initialize it here.
+  // NimBLEDevice::init() is idempotent and createServer() is a singleton, so
+  // it is safe to call these even if the HID library already initialised them.
+  // This lets us add the Kiro companion service alongside the HID service on
+  // the same server.
   if (!NimBLEDevice::isInitialized()) {
-    NimBLEDevice::init(s_deviceName);
+    NimBLEDevice::init(BLE_DEVICE_NAME);
   }
+  NimBLEDevice::setMTU(185);
+  s_boardId = NimBLEDevice::getAddress().toString().c_str();
 
-  s_server = NimBLEDevice::getServer();
-  if (!s_server) {
-    s_server = NimBLEDevice::createServer();
+  // Build a unique device name from MAC suffix (e.g. "Kiro-A3F2").
+  String addr = NimBLEDevice::getAddress().toString().c_str();
+  // addr format: "xx:xx:xx:xx:xx:xx" — use last 2 octets
+  size_t alen = addr.length();
+  if (alen >= 5) {
+    char h1 = addr[alen - 5];
+    char h2 = addr[alen - 4];
+    char h3 = addr[alen - 2];
+    char h4 = addr[alen - 1];
+    snprintf(s_deviceName, sizeof(s_deviceName), "Kiro-%c%c%c%c", h1, h2, h3, h4);
   }
-  // Do NOT call s_server->setCallbacks() here — HijelHID_BLEKeyboard owns
-  // the server callbacks. We detect connection state via polling.
+  NimBLEDevice::setDeviceName(s_deviceName);
 
-  // Create the GATT service
+  s_server = NimBLEDevice::createServer();
+  s_server->setCallbacks(new KiroServerCallbacks(), true); // true = append, don't replace
+  s_server->advertiseOnDisconnect(true);
+
   NimBLEService* service = s_server->createService(SERVICE_UUID);
-
-  // RX Characteristic: Companion writes to board
-  s_rxChar = service->createCharacteristic(
-    RX_CHAR_UUID,
+  s_tx = service->createCharacteristic(TX_UUID, NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* rx = service->createCharacteristic(
+    RX_UUID,
     NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
   );
-  s_rxChar->setCallbacks(&s_rxCb);
-
-  // TX Characteristic: Board notifies Companion
-  s_txChar = service->createCharacteristic(
-    TX_CHAR_UUID,
-    NIMBLE_PROPERTY::NOTIFY
-  );
-
+  rx->setCallbacks(new KiroRxCallbacks());
   service->start();
 
-  // Advertise the service
-  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-  adv->addServiceUUID(SERVICE_UUID);
-  adv->setName(s_deviceName);
-  adv->start();
-
-  s_activeChannel = CHANNEL_USB;  // default to USB until BLE connects
-  Serial.printf("[BLE_GATT] Service started, advertising as: %s\n", s_deviceName);
+  // Advertising is managed by bleHidSetDiscoverable() which always includes our
+  // custom service UUID. Start initial advertising here (companion-only, no HID).
+  NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+  advertising->addServiceUUID(SERVICE_UUID);
+  advertising->enableScanResponse(true);
+  NimBLEDevice::startAdvertising();
+  Serial.println("[BLE-GATT] companion service registered (NimBLE)");
 }
 
 void bleGattCommSetRegistry(AgentSlot* slots, uint8_t* selectedAgent) {
@@ -155,89 +170,23 @@ void bleGattCommSetRegistry(AgentSlot* slots, uint8_t* selectedAgent) {
 }
 
 void bleGattCommSendLine(const char* line) {
-  if (!s_connected || !s_txChar) return;
-
-  size_t len = strlen(line);
-  // BLE MTU is typically 20-512 bytes. NimBLE handles chunking for notify.
-  // Append newline for JSONL framing.
-  char buf[520];
-  if (len + 2 < sizeof(buf)) {
-    memcpy(buf, line, len);
-    buf[len] = '\n';
-    buf[len + 1] = '\0';
-    s_txChar->setValue((uint8_t*)buf, len + 1);
-    s_txChar->notify();
+  if (!line) {
+    return;
   }
+  Serial.printf("[BLE-GATT] notify line: %s\n", line);
+  notifyBytes(reinterpret_cast<const uint8_t*>(line), strlen(line));
+  const uint8_t newline = '\n';
+  notifyBytes(&newline, 1);
 }
 
 bool bleGattCommConnected() {
-  return s_connected;
-}
-
-void sendToCompanion(const char* line) {
-  CompanionChannel ch = companionActiveChannel();
-  // USB CDC: send unless channel is BLE-exclusive
-  if (ch != CHANNEL_BLE) {
-    Serial.println(line);
-  }
-  // BLE GATT: send unless channel is USB-exclusive
-  if (ch != CHANNEL_USB) {
-    bleGattCommSendLine(line);
-  }
+  return s_server && s_server->getConnectedCount() > 0;
 }
 
 const char* bleGattCommBoardId() {
-  return s_boardId;
+  return s_boardId.c_str();
 }
 
 const char* bleGattCommDeviceName() {
   return s_deviceName;
-}
-
-bool companionIsOnline() {
-  unsigned long now = millis();
-  // BLE channel: connected + heartbeat within timeout
-  if (s_activeChannel == CHANNEL_BLE) {
-    return s_connected && (now - s_lastHeartbeatBleMs) < COMPANION_TIMEOUT_MS;
-  }
-  // USB channel: heartbeat within timeout
-  return (now - s_lastHeartbeatUsbMs) < COMPANION_TIMEOUT_MS;
-}
-
-void companionHeartbeatUsb() {
-  s_lastHeartbeatUsbMs = millis();
-  if (s_activeChannel == CHANNEL_NONE || (!s_connected && s_activeChannel == CHANNEL_BLE)) {
-    s_activeChannel = CHANNEL_USB;
-  }
-}
-
-CompanionChannel companionActiveChannel() {
-  return s_activeChannel;
-}
-
-void bleGattCommLoop() {
-  // Detect BLE connection state changes by polling (avoids ServerCallbacks conflict)
-  if (s_server) {
-    bool nowConnected = s_server->getConnectedCount() > 0;
-    if (nowConnected && !s_connected) {
-      // Transition: disconnected → connected
-      s_connected = true;
-      s_lastHeartbeatBleMs = millis();
-      s_activeChannel = CHANNEL_BLE;
-      Serial.println("[BLE_GATT] Client connected (polled)");
-    } else if (!nowConnected && s_connected) {
-      // Transition: connected → disconnected
-      s_connected = false;
-      if (s_activeChannel == CHANNEL_BLE) {
-        s_activeChannel = CHANNEL_USB;
-      }
-      pairingOnDisconnect(PAIR_TRANSPORT_BLE);
-      Serial.println("[BLE_GATT] Client disconnected (polled)");
-    }
-  }
-
-  // Check heartbeat timeout for BLE channel
-  if (s_connected && (millis() - s_lastHeartbeatBleMs) > COMPANION_TIMEOUT_MS) {
-    // Companion went silent but BLE still connected - status handled by companionIsOnline()
-  }
 }

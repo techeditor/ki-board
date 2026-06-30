@@ -3,30 +3,19 @@
 
 #include <Arduino.h>
 
-/**
- * Application-level pairing + authentication over both transports
- * (USB CDC and BLE GATT).
- *
- * Trust model:
- *  - USB CDC is physically trusted — plugging the cable is authorization.
- *    All commands are accepted. pair_request over USB issues a token immediately.
- *  - BLE GATT requires authentication — privileged commands are gated behind
- *    a shared token established by pairing. Unauthenticated BLE only accepts:
- *    hello, ping, pair_request, auth, unpair.
- *
- * One board binds to one companion via a token stored in NVS (namespace "kiropair").
- */
-
-// Transport identifier for pairing/auth
-enum PairTransport : uint8_t {
-  PAIR_TRANSPORT_USB = 0,
-  PAIR_TRANSPORT_BLE = 1,
-};
+// Application-level pairing + authentication over BOTH transports (USB CDC and
+// BLE GATT). One board binds to one companion (Mac) via a shared token; each
+// transport authenticates independently with that token.
 
 enum PairingPhase : uint8_t {
   PAIRING_UNPAIRED = 0,
-  PAIRING_PAIRING,     // Pairing window open, showing code on screen
-  PAIRING_PAIRED,      // Paired, token stored
+  PAIRING_PAIRING,
+  PAIRING_PAIRED,
+};
+
+enum PairTransport : uint8_t {
+  PAIR_TRANSPORT_USB = 0,
+  PAIR_TRANSPORT_BLE = 1,
 };
 
 // What the transport should do with an incoming line after pairing inspects it.
@@ -48,23 +37,11 @@ void pairingCancel();
 // Drive the pairing timeout. Returns true if the phase changed (UI refresh).
 bool pairingPoll(unsigned long now);
 
-/**
- * Inspect an incoming JSONL line. Returns CONSUMED if pairing handled it.
- *
- * @param line      raw JSON string
- * @param out       Print& to send responses to (Serial for USB, BLE TX wrapper)
- * @param transport which transport this line came from (USB or BLE)
- *
- * For privileged commands on BLE, if the transport is not authenticated,
- * responds with {"type":"auth_required"} and returns CONSUMED.
- */
+// Inspect an incoming JSON line from a transport. `out` is used to reply.
 PairLineAction pairingHandleLine(const char* line, Print& out, PairTransport transport);
 
-// Reset auth state on disconnect for the given transport.
+// Reset per-connection auth (and abort any in-progress pairing) on disconnect.
 void pairingOnDisconnect(PairTransport transport);
-
-// Mark companion as recently seen (unified heartbeat for online detection).
-void companionMarkSeen();
 
 PairingPhase pairingPhase();
 const char* pairingCodeStr();

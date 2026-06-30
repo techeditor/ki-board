@@ -3,20 +3,28 @@
 
 #include <Arduino.h>
 
-// WiFi configuration module: manages STA credentials via NVS,
-// provides AP fallback for initial setup.
+enum WifiConfigMode : uint8_t {
+  WIFI_CONFIG_STA_CONNECTING = 0,
+  WIFI_CONFIG_STA_CONNECTED = 1,
+  WIFI_CONFIG_AP = 2
+};
 
 void wifiConfigBegin();
 void wifiConfigLoop();
 
+WifiConfigMode wifiConfigMode();
 bool wifiIsConnected();
 bool wifiHasSavedCredentials();
 
+String wifiDeviceCode();
+String wifiApSsid();
+String wifiApPassword();
 String wifiCurrentSsid();
 String wifiIpAddress();
+String wifiModeLabel();
 
-// Save/forget WiFi credentials (NVS persisted)
 bool wifiSaveCredentials(const String& ssid, const String& password);
 void wifiForgetCredentials();
+void wifiStartReconnect();
 
 #endif // WIFI_CONFIG_H
