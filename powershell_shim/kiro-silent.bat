@@ -31,7 +31,7 @@ REM ============================================================================
 setlocal
 
 REM Directory holding the GUI-subsystem powershell.exe shim.
-set "SHIMDIR=%~dp0shimbin"
+set "SHIMDIR=%~dp0bin"
 
 REM Prepend shim dir so Kiro resolves OUR powershell.exe first (bare-name lookup).
 set "PATH=%SHIMDIR%;%PATH%"

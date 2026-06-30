@@ -27,18 +27,18 @@ cargo build --release
 
 ## 安装
 
-将构建出的 `powershell.exe` 复制到 `scripts/shimbin/` 目录：
+将构建出的 `powershell.exe` 复制到 `bin/` 目录：
 
 ```bash
-cp target/release/powershell.exe ../scripts/shimbin/
+cp target/release/powershell.exe bin/
 ```
 
 ## 使用
 
-用 `scripts/kiro-silent.bat` 启动 Kiro CLI：
+用 `kiro-silent.bat` 启动 Kiro CLI：
 
 ```bat
-scripts\kiro-silent.bat chat --agent coder
+powershell_shim\kiro-silent.bat chat --agent coder
 ```
 
 启动器会自动把 shimbin 加到 PATH 前面，无需修改系统环境变量。
