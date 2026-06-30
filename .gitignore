@@ -3,13 +3,14 @@
 .pioenvs/
 .piolibdeps/
 
-# ===== VS Code / Kiro =====
+# ===== IDE =====
 .vscode/.browse.c_cpp.db*
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch/
 .vscode/settings.json
 *.code-workspace
+.cache/
 
 # ===== 构建产物 =====
 *.bin
@@ -38,32 +39,21 @@ $RECYCLE.BIN/
 build_log.txt
 __pycache__/
 
-# ===== 自动生成 (PlatformIO) =====
+# ===== 自动生成 =====
 compile_commands.json
 
-# ===== 个人笔记 / 开发过程记录 (不纳入版本管理) =====
-MyMemo.md
-docs/未来迭代计划.md
-prompts.md
+# ===== Companion App (Tauri + React) =====
+companion/node_modules/
+companion/dist/
+companion/src-tauri/target/
+companion/src-tauri/gen/schemas/
 
-# ===== 表情素材: 中间产物 / 预览 / 备份 (可由 scripts/ 重新生成, 不入库) =====
-# 保留: 源视频 assets/*.mp4 和 logo 源 (AWS_KIRO_Ghost_Outline.*), 供生成脚本使用
+# ===== 表情素材: 中间产物 (可由 scripts/ 重新生成) =====
 assets/expressions_preview/
 assets/expressions_preview_backup/
 assets/preview_from_cpp/
 assets/kimi_gif/
 assets/kiro_*.gif
 
-# ===== 注意: 以下目录【不要】忽略, 需随仓库提交 =====
-# lib/          手动下载的库 (HijelHID_BLEKeyboard, RotaryEncoderPCNT),
-#               因 GitHub git clone 超时, 这两个库放在 lib/ 随仓库走,
-#               否则 clone 后无法编译。
-# include/      项目头文件
-# src/          源代码
-# docs/         文档
-# partitions/   分区表
-# platformio.ini 工程配置
-
-ref.local/
-docs.local/
-dist-release-*/
+# ===== 个人/本地文件 (团队共识不提交) =====
+prompts.md
