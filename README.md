@@ -12,12 +12,10 @@
 - **圆形状态 LCD**：0.71 寸圆形屏播放当前选中 Agent 的 Kiro 表情动画
 - **矩形信息 LCD**：1.47 寸矩形屏以 2x2 布局显示最多 4 个 Agent 的名称和状态
 - **USB HID 键盘**：USB 线即插即用，无需 PC 端驱动软件
-- **macOS + Windows 双平台**：运行时切换，NVS 持久化，快捷键自动适配
-- **Companion 桌面应用**：Tauri 2.0 跨平台 App，自动发现板子、转发 Hook 事件、系统托盘常驻
-- **Ghostty split 切换**：右键切换 Agent split（macOS: Cmd+]，Windows: Alt+→）
-- **语音输入工作流**：支持系统语音（macOS/Windows）和第三方 ASR
-- **取消 / 编辑 / 打断**：左键处理 ESC/打断，右键在语音编辑态处理 Backspace
-- **Kiro hook 状态同步**：Kiro CLI hook 通过 Companion 或直连 CDC 串口同步 Agent 状态
+- **Ghostty split 切换**：右键在普通状态下切换到下一个 Agent split
+- **语音输入工作流**：支持 macOS 系统语音输入，以及 companion 驱动的 3P ASR
+- **取消 / 编辑 / 打断**：左键处理停止/退出/打断，右键在语音编辑态处理 `Backspace`
+- **Kiro hook 状态同步**：Kiro CLI hook 通过 companion 当前传输通道把 Agent 状态写入板子
 - **焊接交换版支持**：可通过 `KIRO_HW_SWAP_KEY1_KEY3=1` 适配物理 Key1 / Key3 对调的板子
 
 ---
@@ -72,7 +70,34 @@
 | Running | 中键发送输入、`userPromptSubmit` | 工作表情 / `Run` |
 | Error | hook 上报工具错误 | 等待/错误表情 / `Error` |
 
-Kiro CLI hook 事件通过 `scripts/kiro_board_hook.py` 转成 JSONL，经 ESP32-S3 原生 USB CDC 串口写入板子。
+Kiro CLI hook 事件通过 `scripts/kiro_board_hook.py` 转成 JSONL，优先交给 companion，再由 companion 通过当前板子传输通道写入板子；companion 不可用时可回退到 ESP32-S3 原生 USB CDC 串口。
+
+---
+
+## 🔌 通讯与语音架构
+
+详细协议和图见 [shared/protocol/serial-protocol.md](shared/protocol/serial-protocol.md)。
+
+```mermaid
+flowchart LR
+  Board[ESP32-S3 板子]
+  Companion[Companion App]
+  Host[macOS / Ghostty / Kiro]
+  ASR[3P ASR Provider<br/>Doubao today]
+
+  Board -- USB HID / BLE HID<br/>键盘输入 --> Host
+  Board <-- USB CDC / BLE GATT<br/>JSONL 配置/状态/事件 --> Companion
+  Companion -- audio stream --> ASR
+  ASR -- transcript --> Companion
+  Companion -- paste / Enter / Backspace / Cmd+] --> Host
+```
+
+分工原则：
+
+- HID 只负责像键盘一样输入。
+- USB CDC / BLE GATT 负责配置、状态、按键事件和 Agent 状态同步。
+- `voice_engine=system` 时，板子触发 macOS 系统语音输入。
+- `voice_engine=third_party` 时，companion 负责录音、调用 `asr_provider`、粘贴、发送和退格；当前 provider 是 `doubao`。
 
 ---
 
@@ -82,10 +107,9 @@ Kiro CLI hook 事件通过 `scripts/kiro_board_hook.py` 转成 JSONL，经 ESP32
 - **平台**：pioarduino fork
 - **USB HID**：Arduino ESP32 内置 `USB.h` + `USBHIDKeyboard.h`
 - **屏幕驱动**：[Arduino_GFX](https://github.com/moononournation/Arduino_GFX)
-- **Companion App**：[Tauri 2.0](https://tauri.app/) (Rust + React + TypeScript)
-- **状态协议**：Kiro CLI hook → Companion HTTP → USB CDC JSONL → ESP32
-- **BLE 通信**：NimBLE GATT 双向 JSONL（备用通道）
-- **BLE HID（备用）**：[HijelHID_BLEKeyboard](https://github.com/HijelHub/HijelHID_BLEKeyboard)
+- **状态协议**：Kiro CLI hook -> Companion -> USB CDC / BLE GATT JSONL -> ESP32
+- **3P ASR**：Companion provider adapter，当前实现 Doubao / Volcengine
+- **BLE HID（备用）**：[HijelHID_BLEKeyboard](https://github.com/HijelHub/HijelHID_BLEKeyboard) (基于 NimBLE)
 - **Web 配置（备用模块）**：`webconfig.*` + `webpage.h`，当前主固件未启动
 
 ---
@@ -97,32 +121,31 @@ vibe-coding-keyboard/
 ├── platformio.ini          # PlatformIO 工程配置
 ├── include/                # 全局头文件，引脚和常量
 │   ├── pins.h
-│   └── config.h
-├── src/                    # ESP32-S3 固件源代码
-│   ├── main.cpp            # 主固件：USB HID + 5屏 UI + Agent 状态同步
-│   ├── hid_actions.*       # USB HID 快捷键 (macOS/Windows 双平台)
-│   ├── agent_registry.*    # Agent 槽位管理 + JSONL 命令分发
-│   ├── ble_gatt_comm.*     # BLE GATT 双向通信 + companion 心跳
-│   ├── pairing.*           # 应用层配对 (6位码 + NVS token)
-│   ├── ota_manager.*       # OTA 固件更新
-│   ├── wifi_config.*       # WiFi STA/AP 配置
+│   ├── config.h
+│   └── User_Setup.h
+├── src/                    # 源代码
+│   ├── main.cpp            # 当前主固件：USB HID + 5屏 UI + 串口 Agent 状态同步
+│   ├── hid_actions.*       # USB HID 快捷键输出封装
+│   ├── agent_registry.*    # Agent 槽位、状态名、Kiro hook JSONL 串口解析
 │   ├── display_hardware.*  # 5 屏对象、SPI/CS、逻辑键到物理键映射
 │   ├── ui_render.*         # ScreenKey、圆屏、矩形屏绘制
-│   ├── kiro_expr_*.cpp     # 圆屏 Kiro 表情帧数据
-│   ├── ble_hid.*           # BLE HID 键盘封装 (备用)
-│   └── webconfig.*         # Web 配置服务器 (备用)
-├── companion/              # PC 端桌面应用 (Tauri 2.0)
-│   ├── src/                # React 前端 (设备状态/OS切换/日志)
-│   ├── src-tauri/src/      # Rust 后端 (串口/Hook HTTP/托盘)
-│   └── package.json
+│   ├── kiro_expr_*.cpp     # 圆屏 Kiro 表情帧
+│   ├── kiro_expressions.h  # 表情帧索引
+│   ├── keymap.*            # 备用 Web 配置映射模块
+│   ├── keyregistry.*       # 备用键名到键码映射表
+│   ├── buttons.*           # 旧版按键扫描模块，当前 main.cpp 使用内置扫描逻辑
+│   ├── ble_hid.*           # BLE HID 键盘封装，备用方案
+│   ├── display.*           # 旧版显示管理模块，当前 main.cpp 直接管理 5 屏
+│   ├── webconfig.*         # WiFi AP + Web 服务器 + REST API，备用模块
+│   └── webpage.h           # 前端配置页面，备用模块
 ├── scripts/
-│   ├── kiro_board_hook.py  # Kiro hook → 板子串口 JSONL bridge
-│   └── generate_expressions.py  # 表情帧生成工具
+│   ├── kiro_board_hook.py  # Kiro hook 到板子串口的 JSONL bridge
+│   └── kiro_agent_start.sh # Kiro custom agent 启动辅助脚本
 ├── lib/                    # 手动提交的库
 │   └── HijelHID_BLEKeyboard/
 ├── partitions/             # 16MB Flash 分区表
-├── docs/                   # 设计文档、使用指南
-└── test/                   # 硬件局部验证程序
+├── test/                   # 硬件局部验证程序
+└── docs/                   # 设计和调试文档
 ```
 
 ---
@@ -180,7 +203,7 @@ ls /dev/cu.usbmodem*
 
 ## 🔌 配置 Kiro CLI Hook（Agent 状态联动）
 
-键盘可以实时显示 Kiro CLI agent 的运行状态。需要配置 hook 将事件发送到板子的 USB CDC 串口。
+键盘可以实时显示 Kiro CLI agent 的运行状态。hook 脚本支持 USB 自动发现，无需手动指定串口路径。
 
 **1. 安装依赖：**
 
@@ -188,31 +211,43 @@ ls /dev/cu.usbmodem*
 pip install pyserial
 ```
 
-**2. 在 `.kiro/agents/<agent>.json` 中配置 hooks：**
+**2. 在 `.kiro/agents/<agent>.json` 中配置 hooks（零配置，自动发现串口）：**
 
 ```json
 {
   "name": "planner",
   "hooks": {
     "agentSpawn": [
-      { "command": "python3 /path/to/vibe-coding-keyboard/scripts/kiro_board_hook.py --agent-name planner --serial-port /dev/cu.usbmodem14C19F35A9082" }
+      { "command": "python3 /path/to/ki-board/scripts/kiro_board_hook.py --agent-name planner" }
     ],
     "userPromptSubmit": [
-      { "command": "python3 /path/to/vibe-coding-keyboard/scripts/kiro_board_hook.py --agent-name planner --serial-port /dev/cu.usbmodem14C19F35A9082" }
+      { "command": "python3 /path/to/ki-board/scripts/kiro_board_hook.py --agent-name planner" }
     ],
     "stop": [
-      { "command": "python3 /path/to/vibe-coding-keyboard/scripts/kiro_board_hook.py --agent-name planner --serial-port /dev/cu.usbmodem14C19F35A9082" }
+      { "command": "python3 /path/to/ki-board/scripts/kiro_board_hook.py --agent-name planner" }
     ],
     "postToolUse": [
-      { "command": "python3 /path/to/vibe-coding-keyboard/scripts/kiro_board_hook.py --agent-name planner --serial-port /dev/cu.usbmodem14C19F35A9082" }
+      { "command": "python3 /path/to/ki-board/scripts/kiro_board_hook.py --agent-name planner" }
     ]
   }
 }
 ```
 
+脚本通过 USB VID/PID (0x303A:0x1001) 和 product 字符串 "ki-board" 自动发现板子的 CDC 串口，换电脑或换 USB 口后无需修改配置。
+
+端口解析优先级：`--serial-port` 参数 > `KIRO_BOARD_PORT` 环境变量 > 自动发现 > stdout 回退。
+
 每个 custom agent 复用同一段 hook 配置，只需要改 `name` 和 `--agent-name`。hook 配置样例见 [docs/kiro-cli-hooks.example.json](docs/kiro-cli-hooks.example.json)。
 
-**3. 启动示例：**
+**3. 验证板子是否可被自动发现：**
+
+```bash
+python3 -m serial.tools.list_ports -v
+```
+
+输出中应包含 `VID:PID=303A:1001` 和 `ki-board` 的设备条目。
+
+**4. 启动示例：**
 
 ```bash
 kiro-cli --agent planner chat --trust-all-tools
@@ -231,7 +266,6 @@ kiro-cli --agent runner chat --trust-all-tools
 
 | 文档 | 内容 |
 |------|------|
-| [使用指南](docs/usage-guide.md) | 编译烧录、Companion 运行、OS 切换、按键操作、故障排查 |
 | [产品需求文档](docs/kiro-keyboard-prd.md) | 5 屏交互、Agent 模型、语音输入流程 |
 | [技术设计](docs/kiro-keyboard-tech-design.md) | 当前固件实现边界、状态机、HID 映射 |
 | [Agent 状态同步方案](docs/kiro-agent-status-sync.md) | Kiro hook 到 USB Serial 的同步协议 |
@@ -243,7 +277,7 @@ kiro-cli --agent runner chat --trust-all-tools
 ## ⚠️ 注意事项
 
 - **当前主固件不启动 Web 配置**：`webconfig.*`、`keymap.*`、`webpage.h` 是保留模块，不代表当前 `main.cpp` 的运行行为。
-- **Hook 串口必须用 CDC 口**：`scripts/kiro_board_hook.py --serial-port` 要指向 ESP32-S3 原生 USB CDC 口，不要指向 CH340 烧录口。
+- **Hook 串口自动发现**：`scripts/kiro_board_hook.py` 默认通过 USB VID/PID + product 字符串自动发现 CDC 串口，无需手动指定 `--serial-port`。如有多块板子可通过 `--serial-port` 或 `KIRO_BOARD_PORT` 环境变量指定。
 - **pyserial 打开 CDC 口时避免复位**：脚本已设置 `dsrdtr=False`、`rtscts=False`、`dtr=False`、`rts=False`。
 - **lib/ 目录随仓库提交**：HijelHID_BLEKeyboard 因 GitHub clone 易超时，已放入 `lib/` 直接提交。
 - **Kiro hook 能力有限**：当前不自动识别审批态，也不读取真实 context token 数；矩形屏 context 先显示占位信息。

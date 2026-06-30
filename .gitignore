@@ -38,14 +38,15 @@ $RECYCLE.BIN/
 *.swp
 build_log.txt
 __pycache__/
+node_modules/
+target/
 
 # ===== 自动生成 =====
 compile_commands.json
 
-# ===== Companion App (Tauri + React) =====
-companion/node_modules/
+# ===== Companion App =====
 companion/dist/
-companion/src-tauri/target/
+companion/.vite/
 companion/src-tauri/gen/schemas/
 
 # ===== 表情素材: 中间产物 (可由 scripts/ 重新生成) =====
@@ -54,6 +55,9 @@ assets/expressions_preview_backup/
 assets/preview_from_cpp/
 assets/kimi_gif/
 assets/kiro_*.gif
+
+# ===== 视频渲染产物 =====
+video/out/
 
 # ===== 个人/本地文件 (团队共识不提交) =====
 prompts.md
