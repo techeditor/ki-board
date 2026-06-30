@@ -1,28 +1,47 @@
 """
-PlatformIO pre-build script: inject FW_VERSION_MAJOR/MINOR/PATCH macros.
+PlatformIO pre-build script: auto-increment patch version on local builds.
 
-Reads version from a VERSION file in project root (format: "MAJOR.MINOR.PATCH").
-Falls back to 0.1.0 if the file doesn't exist.
+Reads version.json, increments patch ONCE per pio run invocation (even if
+multiple envs share this script), writes back, and injects
+FW_VERSION_MAJOR / FW_VERSION_MINOR / FW_VERSION_PATCH as build flags.
+
+In GitHub Actions release builds, version.json is bumped and committed by the
+release workflow before PlatformIO runs, so this script only reads it there.
 """
-Import("env")
+
+import json
 import os
 
-version_file = os.path.join(env.subst("$PROJECT_DIR"), "VERSION")
+Import("env")
 
-major, minor, patch = 0, 1, 0
-if os.path.isfile(version_file):
-    try:
-        with open(version_file, "r") as f:
-            parts = f.read().strip().split(".")
-            if len(parts) >= 3:
-                major, minor, patch = int(parts[0]), int(parts[1]), int(parts[2])
-    except (ValueError, IOError):
-        pass
+VERSION_FILE = os.path.join(env.subst("$PROJECT_DIR"), "version.json")
+LOCK_FILE = os.path.join(env.subst("$PROJECT_DIR"), ".pio", "version.lock")
+
+with open(VERSION_FILE, "r") as f:
+    ver = json.load(f)
+
+# Only increment if the parent pio process hasn't already done so.
+# We write the parent PID into the lock; second env sees same PID -> skip.
+ppid = str(os.getppid())
+should_increment = os.environ.get("GITHUB_ACTIONS") != "true"
+if os.path.exists(LOCK_FILE):
+    with open(LOCK_FILE, "r") as f:
+        if f.read().strip() == ppid:
+            should_increment = False
+
+if should_increment:
+    ver["patch"] += 1
+    with open(VERSION_FILE, "w") as f:
+        json.dump(ver, f, indent=2)
+        f.write("\n")
+    os.makedirs(os.path.dirname(LOCK_FILE), exist_ok=True)
+    with open(LOCK_FILE, "w") as f:
+        f.write(ppid)
 
 env.Append(CPPDEFINES=[
-    ("FW_VERSION_MAJOR", major),
-    ("FW_VERSION_MINOR", minor),
-    ("FW_VERSION_PATCH", patch),
+    ("FW_VERSION_MAJOR", ver["major"]),
+    ("FW_VERSION_MINOR", ver["minor"]),
+    ("FW_VERSION_PATCH", ver["patch"]),
 ])
 
-print(f"  Firmware version: {major}.{minor}.{patch}")
+print(f"  Firmware version: {ver['major']}.{ver['minor']}.{ver['patch']}")
