@@ -186,8 +186,6 @@ static void drawAgentTile(Arduino_GFX& rectLcd, const AgentSlot* slots,
 void drawRectMetadata(Arduino_GFX& rectLcd, const AgentSlot* slots,
                       uint8_t selectedAgent, bool voiceRecording,
                       bool voiceEditing) {
-  rectLcd.fillScreen(0x0000);
-
   const int margin = 6;
   const int gap = 6;
   const int tileW = (rectLcd.width() - margin * 2 - gap) / 2;
@@ -196,6 +194,12 @@ void drawRectMetadata(Arduino_GFX& rectLcd, const AgentSlot* slots,
   const int rightX = margin + tileW + gap;
   const int topY = margin;
   const int bottomY = margin + tileH + gap;
+
+  // Clear each tile area individually instead of full fillScreen to avoid flicker.
+  rectLcd.fillRect(leftX, topY, tileW, tileH, 0x0000);
+  rectLcd.fillRect(leftX, bottomY, tileW, tileH, 0x0000);
+  rectLcd.fillRect(rightX, topY, tileW, tileH, 0x0000);
+  rectLcd.fillRect(rightX, bottomY, tileW, tileH, 0x0000);
 
   drawAgentTile(rectLcd, slots, selectedAgent, voiceRecording, voiceEditing, 0, leftX, topY, tileW, tileH);
   drawAgentTile(rectLcd, slots, selectedAgent, voiceRecording, voiceEditing, 1, leftX, bottomY, tileW, tileH);
@@ -206,27 +210,20 @@ void drawRectMetadata(Arduino_GFX& rectLcd, const AgentSlot* slots,
 void drawDeviceStatusBar(Arduino_GFX& rectLcd, const char* fwVersion,
                          const char* deviceName, const char* channel,
                          bool companionOnline) {
-  // Draw a small status bar at the very bottom of the rect LCD
-  const int barH = 14;
-  const int y = rectLcd.height() - barH;
-
-  // Clear the bar area
-  rectLcd.fillRect(0, y, rectLcd.width(), barH, 0x0000);
-
-  // Draw status text
+  const int y = rectLcd.height() - 18;
+  rectLcd.fillRect(0, y, rectLcd.width(), 18, 0x0000);
+  rectLcd.drawFastHLine(0, y, rectLcd.width(), 0x2945);
   rectLcd.setTextSize(1);
-  rectLcd.setCursor(2, y + 3);
-
-  // Online indicator: green dot if online, red if offline
-  uint16_t statusColor = companionOnline ? 0x07E0 : 0xF800;  // green : red
-  rectLcd.fillCircle(6, y + 7, 3, statusColor);
-
-  // Channel and version info
-  char info[48];
-  snprintf(info, sizeof(info), " %s v%s %s", channel, fwVersion, deviceName);
-  rectLcd.setTextColor(0x7BEF);  // light gray
-  rectLcd.setCursor(13, y + 3);
-  rectLcd.print(info);
+  rectLcd.setTextColor(companionOnline ? 0x07E0 : 0x8410);
+  rectLcd.setCursor(6, y + 5);
+  rectLcd.print("v");
+  rectLcd.print(fwVersion);
+  rectLcd.print(" ");
+  rectLcd.print(deviceName);
+  rectLcd.print(" ");
+  rectLcd.print(channel);
+  rectLcd.print(" ");
+  rectLcd.print(companionOnline ? "ON" : "OFF");
 }
 
 void drawExprFrame(Arduino_GFX& roundLcd, AgentState selectedState,
@@ -245,4 +242,59 @@ void drawExprFrame(Arduino_GFX& roundLcd, AgentState selectedState,
   const int x = (160 - EXPR_FRAME_W) / 2;
   const int y = (160 - EXPR_FRAME_H) / 2;
   roundLcd.draw16bitRGBBitmap(x, y, frame, EXPR_FRAME_W, EXPR_FRAME_H);
+}
+
+void drawPairingRound(Arduino_GFX* g, const char* code) {
+  const uint16_t cyan = 0x07FF;
+  g->fillScreen(0x0000);
+  drawCenteredText(g, "PAIR", 30, 2, cyan);
+  drawCenteredText(g, code, 78, 3, 0xFFFF);
+  drawCenteredText(g, "check on Mac", 118, 1, 0x8410);
+}
+
+void drawPairingRect(Arduino_GFX& rectLcd, const char* code) {
+  const uint16_t cyan = 0x07FF;
+  const uint16_t green = 0x07E0;
+  const uint16_t red = 0xF800;
+  rectLcd.fillScreen(0x0000);
+  drawCenteredText(&rectLcd, "Pair with Mac?", 14, 2, cyan);
+  drawCenteredText(&rectLcd, code, 44, 4, 0xFFFF);
+  rectLcd.setTextSize(2);
+  rectLcd.setTextColor(green);
+  rectLcd.setCursor(10, rectLcd.height() - 28);
+  rectLcd.print("OK confirm");
+  rectLcd.setTextColor(red);
+  rectLcd.setCursor(10, rectLcd.height() - 54);
+  rectLcd.print("ESC cancel");
+}
+
+void drawOtaRound(Arduino_GFX* g, uint8_t progress) {
+  const uint16_t violet = 0x781F;
+  const uint16_t cyan = 0x07FF;
+  g->fillScreen(0x0000);
+  drawCenteredText(g, "OTA", 28, 3, violet);
+  char pct[8];
+  snprintf(pct, sizeof(pct), "%u%%", progress);
+  drawCenteredText(g, pct, 78, 3, 0xFFFF);
+  g->drawCircle(80, 80, 70, cyan);
+}
+
+void drawOtaRect(Arduino_GFX& rectLcd, const char* phase, uint8_t progress) {
+  const uint16_t violet = 0x781F;
+  const uint16_t cyan = 0x07FF;
+  const uint16_t yellow = 0xFFE0;
+  rectLcd.fillScreen(0x0000);
+  drawCenteredText(&rectLcd, "Firmware Update", 16, 2, violet);
+  rectLcd.setTextSize(2);
+  rectLcd.setTextColor(0xFFFF);
+  rectLcd.setCursor(16, 58);
+  rectLcd.print(phase && phase[0] ? phase : "writing");
+  const int barX = 16;
+  const int barY = 104;
+  const int barW = rectLcd.width() - 32;
+  const int barH = 18;
+  rectLcd.drawRect(barX, barY, barW, barH, cyan);
+  int fillW = ((barW - 4) * progress) / 100;
+  rectLcd.fillRect(barX + 2, barY + 2, fillW, barH - 4, cyan);
+  drawCenteredText(&rectLcd, "Do not disconnect", rectLcd.height() - 24, 1, yellow);
 }

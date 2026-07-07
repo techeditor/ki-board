@@ -29,6 +29,7 @@ static constexpr uint16_t BACKSPACE_REPEAT_MS = 120;
 static constexpr uint16_t FRAME_INTERVAL_MS = 1000 / EXPR_FPS;
 static constexpr uint16_t DICTATION_COMMIT_DELAY_MS = 160;
 static constexpr uint16_t WIFI_RESET_HOLD_MS = 5000;
+static constexpr uint16_t WIFI_STATUS_INTERVAL_MS = 1000;
 static constexpr uint16_t PAIRING_ENTER_HOLD_MS = 3000;
 
 struct ButtonState {
@@ -50,6 +51,9 @@ static bool voiceEngineThirdParty = false;  // true = Companion handles ASR
 static uint8_t currentExpr = 0;
 static uint8_t currentFrame = 0;
 static unsigned long lastFrameMs = 0;
+static unsigned long lastWifiStatusMs = 0;
+static unsigned long lastOtaUiMs = 0;
+static uint8_t lastOtaProgress = 255;
 static bool wifiResetSuppressReleases = false;
 static bool pairingGestureSuppress = false;
 
@@ -106,6 +110,30 @@ static AgentState agentStateAt(uint8_t agentIndex) {
 }
 
 static void refreshUi() {
+  if (otaIsActive()) {
+    drawOtaRound(&roundDisplay(), otaProgressPercent());
+    drawOtaRect(rectDisplay(), otaPhase(), otaProgressPercent());
+    for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
+      Arduino_GFX* g = selectLogicalScreen(static_cast<LogicalKey>(i));
+      g->fillScreen(0x0000);
+      deselectScreenKeys();
+    }
+    return;
+  }
+  if (pairingPhase() == PAIRING_PAIRING) {
+    drawPairingRound(&roundDisplay(), pairingCodeStr());
+    drawPairingRect(rectDisplay(), pairingCodeStr());
+    Arduino_GFX* gl = selectLogicalScreen(KEY_LEFT_LOGICAL);
+    drawEscIcon(gl, "CANCEL");
+    deselectScreenKeys();
+    Arduino_GFX* gm = selectLogicalScreen(KEY_MIDDLE_LOGICAL);
+    drawCheckIcon(gm);
+    deselectScreenKeys();
+    Arduino_GFX* gr = selectLogicalScreen(KEY_RIGHT_LOGICAL);
+    gr->fillScreen(0x0000);
+    deselectScreenKeys();
+    return;
+  }
   drawAllKeys();
   drawRectMetadata(rectDisplay(), agentSlots, selectedAgent, voiceRecording, voiceEditing);
   const char* ch = companionActiveChannel() == CHANNEL_BLE ? "BLE" :
@@ -370,6 +398,9 @@ static void handleHeldButton(LogicalKey key, ButtonState& btn, unsigned long now
 }
 
 static void pollButtons() {
+  if (otaIsActive()) {
+    return;
+  }
   unsigned long now = millis();
   for (uint8_t i = 0; i < LOGICAL_KEY_COUNT; i++) {
     LogicalKey key = static_cast<LogicalKey>(i);
@@ -448,6 +479,32 @@ static void pollButtons() {
   }
 }
 
+static void pollStatusBarUi(unsigned long now) {
+  if (pairingPhase() == PAIRING_PAIRING || otaIsActive()) {
+    return;
+  }
+  if (now - lastWifiStatusMs < WIFI_STATUS_INTERVAL_MS) {
+    return;
+  }
+  lastWifiStatusMs = now;
+  const char* ch = companionActiveChannel() == CHANNEL_BLE ? "BLE" :
+                   companionActiveChannel() == CHANNEL_USB ? "USB" : "-";
+  drawDeviceStatusBar(rectDisplay(), FW_VERSION_STR, bleGattCommDeviceName(), ch, companionIsOnline());
+}
+
+static void pollOtaUi(unsigned long now) {
+  if (!otaIsActive()) {
+    lastOtaProgress = 255;
+    return;
+  }
+  uint8_t progress = otaProgressPercent();
+  if (progress != lastOtaProgress || now - lastOtaUiMs >= 250) {
+    lastOtaProgress = progress;
+    lastOtaUiMs = now;
+    refreshUi();
+  }
+}
+
 void setup() {
   Serial.setRxBufferSize(4096);
   Serial.begin(115200);
@@ -483,6 +540,15 @@ void loop() {
   bleGattCommLoop();
   otaLoop();
 
+  // During OTA, minimize other work and drain serial aggressively.
+  if (otaIsActive()) {
+    if (pollAgentRegistrySerial(Serial, agentSlots, selectedAgent)) {
+      refreshUi();
+    }
+    pollOtaUi(now);
+    return;
+  }
+
   if (pairingPoll(now)) {
     refreshUi();
   }
@@ -496,5 +562,6 @@ void loop() {
   if (pollAgentRegistrySerial(Serial, agentSlots, selectedAgent)) {
     refreshUi();
   }
+  pollStatusBarUi(now);
   pollButtons();
 }

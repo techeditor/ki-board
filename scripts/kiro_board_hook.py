@@ -3,7 +3,8 @@
 Translate Kiro CLI hook events into board agent-state JSONL.
 
 Usage:
-  python3 scripts/kiro_board_hook.py --agent-name planner --serial-port COM5
+  python3 scripts/kiro_board_hook.py --agent-name planner --serial-port /dev/cu.usbmodem5B901608471  # for MacOS
+  python3 scripts/kiro_board_hook.py --agent-name planner --serial-port COM5        # for Windows
 
 Serial port resolution priority:
   1. --serial-port CLI argument (explicit override)
