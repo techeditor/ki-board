@@ -1,114 +1,59 @@
-//! Protocol message types and parsing for board ↔ companion communication.
-
-use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u8 = 1;
-pub const COMPANION_VERSION: &str = "0.1.0";
 
-// --- Outgoing (Companion → Board) ---
-
-pub fn hello_payload() -> String {
-    format!(
-        r#"{{"type":"hello","protocol":{},"client":"companion","version":"{}"}}"#,
-        PROTOCOL_VERSION, COMPANION_VERSION
-    )
+pub fn encode_json_line(payload: &Value) -> Result<Vec<u8>, String> {
+    let mut line = serde_json::to_vec(payload).map_err(|err| err.to_string())?;
+    line.push(b'\n');
+    Ok(line)
 }
 
-pub fn ping_payload() -> String {
-    format!(r#"{{"type":"ping","protocol":{}}}"#, PROTOCOL_VERSION)
+pub fn hello_payload() -> Value {
+    serde_json::json!({
+        "type": "hello",
+        "protocol": PROTOCOL_VERSION,
+        "client": "companion",
+        "version": "0.2.0"
+    })
 }
 
-// --- Incoming (Board → Companion) ---
-
-/// Parsed board message variants
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum BoardMessage {
-    #[serde(rename = "hello_ack")]
-    HelloAck {
-        protocol: Option<u8>,
-        fw: Option<String>,
-        capabilities: Option<Vec<String>>,
-    },
-    #[serde(rename = "pong")]
-    Pong {
-        protocol: Option<u8>,
-    },
-    #[serde(rename = "button_event")]
-    ButtonEvent {
-        key: String,
-        action: String,
-        held_ms: Option<u64>,
-        selected_agent: Option<u8>,
-        companion_online: Option<bool>,
-        voice_recording: Option<bool>,
-        voice_editing: Option<bool>,
-        voice_intent: Option<String>,
-    },
-    #[serde(rename = "pair_ack")]
-    PairAck {
-        ok: bool,
-        token: Option<String>,
-        reason: Option<String>,
-    },
-    #[serde(rename = "auth_ack")]
-    AuthAck {
-        ok: bool,
-    },
-    #[serde(rename = "unpair_ack")]
-    UnpairAck {
-        ok: bool,
-    },
-    #[serde(rename = "agent_state")]
-    AgentState {
-        agent_name: String,
-        state: String,
-        session_id: Option<String>,
-        cwd: Option<String>,
-    },
-    #[serde(other)]
-    Unknown,
+pub fn legacy_hello_payload() -> Value {
+    serde_json::json!({"type":"companion_hello","version":"0.2.0"})
 }
 
-/// A single agent slot state (mirrors the board's AgentSlot)
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct AgentSlot {
-    pub name: String,
-    pub state: String,  // "idle", "running", "error"
-    pub cwd: String,
-    pub occupied: bool,
+pub fn ping_payload() -> Value {
+    serde_json::json!({"type":"ping","protocol": PROTOCOL_VERSION})
 }
 
-/// All 4 agent slots
-pub const AGENT_COUNT: usize = 4;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentSlots {
-    pub slots: [AgentSlot; AGENT_COUNT],
-    pub selected: u8,
+pub fn pair_request_payload(client: &str) -> Value {
+    serde_json::json!({"type":"pair_request","client": client})
 }
 
-/// Device info extracted from hello_ack
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct DeviceInfo {
-    pub firmware_version: String,
-    pub protocol: u8,
-    pub capabilities: Vec<String>,
-    pub connected_since: Option<u64>, // timestamp ms
+pub fn auth_payload(token: &str) -> Value {
+    serde_json::json!({"type":"auth","token": token})
 }
 
-/// Board state derived from button_events
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct BoardState {
-    pub selected_agent: u8,
-    pub voice_recording: bool,
-    pub voice_editing: bool,
-    pub last_button: String,
-    pub last_action: String,
-    pub last_intent: String,
+pub fn unpair_payload() -> Value {
+    serde_json::json!({"type":"unpair"})
 }
 
-/// Try to parse a JSONL line from the board into a typed message.
-pub fn parse_board_message(line: &str) -> Option<BoardMessage> {
-    serde_json::from_str(line).ok()
+pub fn set_hid_output_payload(mode: &str) -> Value {
+    serde_json::json!({"type":"set_hid_output","mode": mode})
+}
+
+/// Tell the board which voice engine is active. In "system" mode the board
+/// drives macOS dictation itself (HID Control double-tap); in "third_party" mode
+/// the companion records and the board must not emit voice-input HID. The ASR
+/// provider name is included for diagnostics and future protocol consumers; the
+/// board state machine only needs the engine class.
+pub fn voice_engine_payload(engine: &str, asr_provider: &str) -> Value {
+    serde_json::json!({
+        "type":"voice_engine",
+        "engine": engine,
+        "asr_provider": asr_provider,
+    })
+}
+
+pub fn legacy_ping_payload() -> Value {
+    serde_json::json!({"type":"companion_ping"})
 }
