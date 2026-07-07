@@ -1016,7 +1016,7 @@ fn spawn_connection_manager(app: AppHandle, state: SharedState) {
             continue;
         }
 
-        // Connected — do heartbeat.
+        // Connected 鈥?do heartbeat.
         let kind = state
             .inner
             .lock()
@@ -1562,7 +1562,7 @@ fn cancel_recording_inner(app: AppHandle, state: &SharedState) -> Result<(), Str
     };
     if let Some(recording) = recording {
         let _ = recording.stop_tx.send(());
-        // Don't block waiting — just drop the handle; the thread will exit.
+        // Don't block waiting 鈥?just drop the handle; the thread will exit.
         play_sound("Basso");
         log_event(&app, "INFO", "voice", "asr", "recording canceled");
     }
@@ -2028,18 +2028,18 @@ fn press_backspace_key() -> Result<(), String> {
     Ok(())
 }
 
-// fn press_command_right_bracket_key() -> Result<(), String> {
-//     #[cfg(target_os = "macos")]
-//     {
-//         macos_release_command_key()?;
-//         macos_key_event(55, true)?; // kVK_Command
-//         std::thread::sleep(std::time::Duration::from_millis(20));
-//         macos_tap_key(30)?; // kVK_ANSI_RightBracket
-//         std::thread::sleep(std::time::Duration::from_millis(20));
-//         macos_key_event(55, false)?;
-//     }
-//     Ok(())
-// }
+fn press_command_right_bracket_key() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_release_command_key()?;
+        macos_key_event(55, true)?; // kVK_Command
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        macos_tap_key(30)?; // kVK_ANSI_RightBracket
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        macos_key_event(55, false)?;
+    }
+    Ok(())
+}
 
 #[cfg(target_os = "macos")]
 fn macos_key_event(keycode: u16, down: bool) -> Result<(), String> {
@@ -2154,7 +2154,7 @@ pub fn run() {
             app.manage(state.clone());
             spawn_connection_manager(app.handle().clone(), state);
 
-            // Tray icon — app lives in the menu bar, not the Dock.
+            // Tray icon 鈥?app lives in the menu bar, not the Dock.
             use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
             use tauri::menu::{Menu, MenuItem};
 
@@ -2357,7 +2357,7 @@ mod tests {
         // header, before the payload size. This mirrors the live frames the
         // asr_probe captured.
         let payload =
-            r#"{"audio_info":{"duration":600},"result":{"text":"你好，世界"}}"#.as_bytes();
+            r#"{"audio_info":{"duration":600},"result":{"text":"浣犲ソ锛屼笘鐣?}}"#.as_bytes();
         let mut frame = vec![0x11, 0x91, 0x10, 0x00];
         frame.extend_from_slice(&5i32.to_be_bytes());
         frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
@@ -2365,7 +2365,7 @@ mod tests {
 
         assert_eq!(
             parse_server_frame(&frame).unwrap(),
-            Some("你好，世界".to_string())
+            Some("浣犲ソ锛屼笘鐣?.to_string())
         );
     }
 

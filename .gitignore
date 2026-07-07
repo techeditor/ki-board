@@ -56,8 +56,18 @@ assets/preview_from_cpp/
 assets/kimi_gif/
 assets/kiro_*.gif
 
-# ===== 视频渲染产物 =====
+# ===== 视频渲染产物 (可由 remotion 重新生成) =====
 video/out/
 
 # ===== 个人/本地文件 (团队共识不提交) =====
 prompts.md
+
+# ===== 注意: 以下目录【不要】忽略, 需随仓库提交 =====
+# lib/          手动下载的库 (HijelHID_BLEKeyboard, RotaryEncoderPCNT),
+#               因 GitHub git clone 超时, 这两个库放在 lib/ 随仓库走,
+#               否则 clone 后无法编译。
+# include/      项目头文件
+# src/          源代码
+# docs/         文档
+# partitions/   分区表
+# platformio.ini 工程配置

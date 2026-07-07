@@ -7,7 +7,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import "./styles.css";
 
-// ─── Global voice dictation shortcut (module-level, outside React) ──────────
+// 鈹€鈹€鈹€ Global voice dictation shortcut (module-level, outside React) 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 let _voiceRecording = false;
 
 async function _openVoiceOverlay() {
@@ -358,7 +358,7 @@ function App() {
 
   async function startPairing() {
     setUiError("");
-    setPairMessage("Requesting pairing… confirm on the board.");
+    setPairMessage("Requesting pairing鈥?confirm on the board.");
     await invoke("start_pairing");
   }
 
@@ -368,7 +368,7 @@ function App() {
     setUiError("");
     if (!status.device_connected) {
       await invoke("save_settings", { settings });
-      setPairMessage("Connecting…");
+      setPairMessage("Connecting鈥?);
       await invoke("connect_device", { portName: settings.serial_port || null });
       await refreshRuntime();
     }
@@ -486,7 +486,7 @@ function App() {
       <section className="content">
         <header className="topbar">
           <div>
-            <div className="eyebrow">USB CDC · BLE GATT · 3P ASR · ESP32-S3</div>
+            <div className="eyebrow">USB CDC 路 BLE GATT 路 3P ASR 路 ESP32-S3</div>
             <h2>{viewTitle(activeView)}</h2>
           </div>
           <div className={status.device_connected ? "status online" : "status"}>
@@ -524,7 +524,7 @@ function App() {
             >
               <option value="">Auto-detect ki-board</option>
               {boardPorts.map((port) => (
-                <option key={port.name} value={port.name}>{port.name} · {port.kind}</option>
+                <option key={port.name} value={port.name}>{port.name} 路 {port.kind}</option>
               ))}
             </select>
             <p className="hint good-text">Connects via USB first, falls back to Bluetooth automatically.</p>
@@ -540,11 +540,11 @@ function App() {
             <p className={status.paired ? "hint good-text" : "hint warn-text"}>
               {status.paired
                 ? "BLE AUTHORIZED for this Mac"
-                : "BLE NOT AUTHORIZED — pair to allow wireless access."}
+                : "BLE NOT AUTHORIZED 鈥?pair to allow wireless access."}
             </p>
             <p className="hint">
               On the board, hold the <strong>left + right</strong> keys together for ~3s until a 6-digit
-              code appears. Then click Pair, compare the code, and confirm on the board (● middle key).
+              code appears. Then click Pair, compare the code, and confirm on the board (鈼?middle key).
             </p>
             <div className="actions">
               <button onClick={() => runAction(pairFlow)}>Pair</button>
@@ -552,7 +552,7 @@ function App() {
             </div>
             {status.pairing_code && (
               <div style={{ marginTop: 12, padding: "12px 14px", background: "#10131a", border: "1px solid #07c2d6", borderRadius: 8 }}>
-                <div style={{ color: "#aab", fontSize: 12 }}>Compare with the board, then press ● on the board:</div>
+                <div style={{ color: "#aab", fontSize: 12 }}>Compare with the board, then press 鈼?on the board:</div>
                 <div style={{ fontFamily: "monospace", fontSize: 32, letterSpacing: 6, color: "#fff", marginTop: 4 }}>{status.pairing_code}</div>
               </div>
             )}
@@ -608,7 +608,7 @@ function App() {
               <button onClick={async () => {
                 const file = await open({ multiple: false, filters: [{ name: "Firmware", extensions: ["bin"] }] });
                 if (file) setFirmwarePath(file);
-              }}>Select File…</button>
+              }}>Select File鈥?/button>
               <span style={{ fontSize: "0.85em", opacity: 0.7 }}>{firmwarePath || "No file selected"}</span>
             </div>
 
@@ -619,7 +619,7 @@ function App() {
               </div>
               {otaInProgress && (
                 <p className="hint" style={{ color: "#f5a623", fontWeight: "bold" }}>
-                  ⚠️ OTA in progress — do NOT disconnect or perform other operations until complete.
+                  鈿狅笍 OTA in progress 鈥?do NOT disconnect or perform other operations until complete.
                 </p>
               )}
               <p className="hint">
@@ -627,7 +627,7 @@ function App() {
               </p>
               <div className="actions">
                 <button onClick={() => runAction(otaFlashFirmware)} disabled={otaInProgress || !firmwarePath.trim() || !status.device_connected}>
-                  {otaInProgress ? "Flashing…" : "OTA Flash"}
+                  {otaInProgress ? "Flashing鈥? : "OTA Flash"}
                 </button>
               </div>
             </div>
@@ -784,8 +784,8 @@ function App() {
               {pairCode}
             </div>
             <p style={{ color: "#aab", fontSize: 13 }}>
-              If they match, press the <strong>middle (●)</strong> key on the board to confirm,
-              or the <strong>left (◀)</strong> key to cancel.
+              If they match, press the <strong>middle (鈼?</strong> key on the board to confirm,
+              or the <strong>left (鈼€)</strong> key to cancel.
             </p>
             <div className="actions" style={{ justifyContent: "center" }}>
               <button className="secondary" onClick={() => setPairCode(null)}>Close</button>

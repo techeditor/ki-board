@@ -261,7 +261,7 @@ static bool handleRegistryLine(AgentSlot* slots, uint8_t& selectedAgent,
     );
   }
 
-  // --- set_os_platform (本项目特有: Windows/macOS兼容) ---
+  // --- set_os_platform (鏈」鐩壒鏈? Windows/macOS鍏煎) ---
   if (strcmp(type, "set_os_platform") == 0) {
     companionMarkSeen();
     const char* platform = doc["platform"] | "";
@@ -383,7 +383,7 @@ bool pollAgentRegistrySerial(Stream& serial, AgentSlot* slots, uint8_t& selected
 }
 
 bool handleAgentRegistryLine(const char* line, AgentSlot* slots, uint8_t& selectedAgent) {
-  // Called from BLE GATT module — uses BLE transport for pairing gateway
+  // Called from BLE GATT module 鈥?uses BLE transport for pairing gateway
   // Note: BLE output goes through sendToCompanion (which routes to BLE TX)
   // We use Serial as the Print& for responses since sendToCompanion handles routing.
   // Actually, we need a proper BLE Print wrapper. For now, use the existing
